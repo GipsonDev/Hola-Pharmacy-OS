@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import { uuidv7, type Premises } from '@hola/domain'
+import { buildApp } from '../../app.ts'
+import { inMemorySyncStore } from './store.ts'
+import type { Caller } from './routes.ts'
+
+const premises: Premises = {
+  id: 'mlg',
+  organizationId: 'org',
+  name: 'Malangali',
+  code: 'MLG',
+  category: 'Retail Pharmacy',
+  status: 'Active',
+  licenceStatus: 'Verified',
+  licenceExpiry: '2030-01-01',
+  picAssignment: 'Fictional PIC',
+  sellingEnabled: true,
+}
+
+function setup(overrides: Partial<Premises> = {}) {
+  const caller: Caller = {
+    organizationId: 'org',
+    userId: 'u1',
+    terminalId: 'MLG-T01',
+    loadPremises: async () => ({ ...premises, ...overrides }),
+    loadCredentials: async () => [{ premisesId: 'mlg', status: 'Verified', expiry: '2030-01-01' }],
+  }
+  return buildApp({ sync: { store: inMemorySyncStore(), authenticate: async (h) => (h.authorization ? caller : null) } })
+}
+
+const sale = (sequence: number, eventId = uuidv7()) => ({
+  type: 'sale.committed',
+  schemaVersion: 1,
+  eventId,
+  terminalId: 'MLG-T01',
+  sequence,
+  premisesId: 'mlg',
+  registerShiftId: 'shift-1',
+  actorUserId: 'u1',
+  occurredAt: '2026-11-30T09:00:00Z',
+  lines: [{ productId: 'p1', batchId: 'b1', packCode: 'STRIP', packQuantity: 2, baseUnits: 20, unitPrice: 3000, ruleVersion: 1 }],
+  discount: 0,
+  discountReason: null,
+  total: 6000,
+  tenders: [{ method: 'Cash', amount: 6000, claimedReference: null }],
+})
+
+const post = (app: ReturnType<typeof setup>, events: unknown[], auth = true) =>
+  app.inject({ method: 'POST', url: '/v1/sync/events', headers: auth ? { authorization: 'Bearer test' } : {}, payload: { events } })
+
+describe('POST /v1/sync/events', () => {
+  it('requires authentication', async () => {
+    expect((await post(setup(), [sale(1)], false)).statusCode).toBe(401)
+  })
+
+  it('accepts a valid sale and returns the original outcome on replay (AC-18)', async () => {
+    const app = setup()
+    const event = sale(1)
+    const first = (await post(app, [event])).json()
+    const again = (await post(app, [event])).json()
+    expect(first.results[0].outcome.status).toBe('accepted')
+    expect(again.results[0].duplicate).toBe(true)
+    expect(again.results[0].outcome).toEqual(first.results[0].outcome)
+  })
+
+  it('flags a sequence gap instead of dropping the event (AC-23)', async () => {
+    const app = setup()
+    await post(app, [sale(1)])
+    const res = (await post(app, [sale(3)])).json()
+    expect(res.results[0].outcome.status).toBe('accepted_with_exception')
+  })
+
+  it('sends sales from a premises that is not ready to human review', async () => {
+    const res = (await post(setup({ licenceStatus: 'Pending verification' }), [sale(1)])).json()
+    expect(res.results[0].outcome.status).toBe('review_required')
+  })
+
+  it('rejects malformed events and events from another terminal', async () => {
+    const res = (await post(setup(), [{ type: 'sale.committed', total: 1.5 }, { ...sale(1), terminalId: 'OTHER' }])).json()
+    expect(res.results.map((r: { outcome: { status: string } }) => r.outcome.status)).toEqual(['rejected', 'rejected'])
+  })
+})

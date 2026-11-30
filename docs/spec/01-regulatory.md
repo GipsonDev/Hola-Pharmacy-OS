@@ -1,0 +1,75 @@
+# Regulatory
+
+> Source: Hola Pharmacy OS Technical Architecture & Product Specification V2.0 (30 Nov 2026), extracted from the PDF. Tables lost their borders in extraction; the PDF remains authoritative for layout. Changes since V2.0 live in `20-v2.1-additions.md`.
+
+## 3. Regulatory and professional framework
+
+ The software supports compliance operations; it does not replace regulator decisions or qualified professional judgment.
+ Rules must be configurable, versioned and linked to the source and effective date used for approval.
+
+     Regulatory domain                            System implication
+
+     TMDA medicine registration, scheduling       Store medicine identity and regulatory status separately from commercial product data; retain
+     and controls                                 schedule, restrictions, source and effective dates.
+
+     Pharmacy Council premises and                Track registration, outlet type, superintendent, inspections, certificates and renewal evidence
+     practice                                     per premises.
+
+     ADDO standards and permitted                 Maintain a separate ADDO ruleset; do not treat an ADDO as a general retail pharmacy.
+     medicine list
+
+     Controlled medicines and prescriptions       Apply stronger authorization, prescription, quantity, records, storage and audit controls as
+                                                  professionally approved.
+
+     Storage, distribution, recall and disposal   Support batch traceability, quarantine, temperature logs where required, recall tasks and
+                                                  disposal evidence.
+
+     TRA fiscal requirements                      Use modular fiscal adapter; distinguish ordinary receipt from confirmed fiscal receipt.
+
+     Personal data protection                     Protect identifiable customer, prescription, employee and transaction data; document
+                                                  controller/processor responsibilities.
+
+ 3.1 Premises-specific compliance register
+ A company-level profile is insufficient. Each operating premises must have its own record containing:
+
+  • Premises name, physical address, region/district and operating status.
+
+  • Premises category and permitted business activities.
+
+  • Pharmacy Council registration / ADDO accreditation details as applicable.
+
+  • TMDA authorizations or other permissions relevant to actual activities.
+
+  • Licence number/type, issue/expiry dates, authority, evidence and verification status.
+
+  • Named superintendent / pharmacist-in-charge and effective assignment dates.
+
+  • Inspection history, corrective actions, restrictions and renewal reminders.
+
+  • Official authority links; no claim of statutory submission unless an approved integration exists.
+
+ 3.2 Medicine scheduling and restrictions
+ Do not use one boolean such as addo_allowed as the authoritative control. Model a versioned classification with medicine
+ schedule/category, human/veterinary scope, prescription requirement, controlled status, permitted outlet categories, supply
+ restrictions, storage requirements, recordkeeping flags, effective dates, source reference and approval status.
+
+ A medicine's TMDA registration status alone does not prove that every outlet type or every staff member may sell or
+ dispense it.
+
+ 3.3 Professional credentials and superintendent
+ Separate application role from regulated designation. Store credential designation, registration/enlistment number, issuing
+ authority, status, expiry/retention status where relevant, verification date, evidence and premises assignment. Cashier role
+ is not dispensing authority. A user labelled PharmTech still requires verified designation and an approved scope
+ configuration.
+
+ Record superintendent / pharmacist-in-charge assignment, effective dates, cover arrangements, professional approvals and
+ unresolved exceptions. Commercial ownership and professional accountability are distinct.
+
+ 3.4 Regulatory change management
+  • Maintain source register, issuing authority, publication/effective date and last-checked date.
+
+  • Ruleset changes require professional review, test evidence and approval before activation.
+
+  • Historic transactions retain the rule version applied at the time.
+
+  • Provide emergency suspension for medicine, batch, supplier or premises with reason and audit trail.

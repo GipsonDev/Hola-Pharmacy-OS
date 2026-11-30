@@ -1,0 +1,76 @@
+/** Core domain vocabulary shared by API, back office and POS. */
+
+export const PREMISES_CATEGORIES = ['Wholesale Pharmacy', 'Retail Pharmacy', 'ADDO'] as const
+export type PremisesCategory = (typeof PREMISES_CATEGORIES)[number]
+
+export const APP_ROLES = [
+  'Owner',
+  'General Manager',
+  'Superintendent / PIC',
+  'PharmTech',
+  'Inventory Officer',
+  'Cashier',
+  'System Administrator',
+] as const
+export type AppRole = (typeof APP_ROLES)[number]
+
+export type LicenceStatus =
+  | 'Evidence required'
+  | 'Pending verification'
+  | 'Verified'
+  | 'Expired / suspended'
+
+export type Premises = {
+  id: string
+  organizationId: string
+  name: string
+  code: string
+  category: PremisesCategory
+  status: 'Active' | 'Inactive'
+  licenceStatus: LicenceStatus
+  /** ISO date (YYYY-MM-DD) */
+  licenceExpiry: string | null
+  picAssignment: string | null
+  sellingEnabled: boolean
+}
+
+export type CredentialStatus = 'Pending verification' | 'Verified' | 'Expired' | 'Suspended'
+
+export type ProfessionalCredential = {
+  premisesId: string
+  status: CredentialStatus
+  /** ISO date (YYYY-MM-DD) */
+  expiry: string
+}
+
+export type BatchStatus = 'Available' | 'Quarantined' | 'Recalled' | 'Damaged' | 'Suspended'
+
+export type BatchBalance = {
+  /** Whole base units physically present at the location */
+  physical: number
+  /** Whole base units reserved for allocations or open orders */
+  reserved: number
+  status: BatchStatus
+  /** ISO date (YYYY-MM-DD) */
+  expiry: string
+}
+
+export type RuleVersionStatus = 'Draft' | 'Pending review' | 'Approved' | 'Suspended'
+
+export type RuleVersion = {
+  productId: string
+  version: number
+  status: RuleVersionStatus
+  permittedCategories: PremisesCategory[]
+  prescriptionRequired: boolean
+  /** ISO dates (YYYY-MM-DD) */
+  effectiveFrom: string
+  effectiveTo: string | null
+}
+
+export type Pack = {
+  code: string
+  label: string
+  /** Base units contained in one of this pack, a positive whole number */
+  factor: number
+}

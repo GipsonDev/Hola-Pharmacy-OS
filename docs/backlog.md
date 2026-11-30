@@ -1,0 +1,84 @@
+# Build backlog
+
+Phases and gates follow the roadmap (pilot go-live target 2 August 2027). Each task is sized for one or a few Claude Code sessions: plan → failing tests → implement → reviewer subagent → PR. Tick items as they merge.
+
+Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype stopped at Prompt 4).
+
+## Already in place (initial setup)
+
+- [x] Monorepo, CI, Docker Postgres, Claude Code config (CLAUDE.md, hooks, subagents, Playwright MCP)
+- [x] `packages/rules`: premises gate, premises access, stock buckets incl. expired, FEFO, UoM, eligibility, discounts — with tests
+- [x] `packages/domain`: TZS money, UUIDv7, core types, versioned `sale.committed` event schema
+- [x] `packages/db`: migration 0001 (tenants, premises, people, catalogue, batches, append-only ledger, balance projection, audit hash-chain columns, sync events, RLS) with DB tests for AC-01, AC-14, AC-18
+- [x] `apps/api`: Fastify app, health, `POST /v1/sync/events` with idempotent replay, sequence gaps, premises gate
+- [x] `apps/pos`: PWA shell, Dexie outbox with atomic sequence (AC-19, AC-24)
+- [x] `apps/print-agent`: localhost ESC/POS / ZPL relay with origin allowlist
+
+## Phase 0 — Discovery & decisions (to 15 Jan 2027) · Gate G1
+
+- [ ] Sign the 10 decisions (VFD supplier, aggregator, hosting, pilot premises, catalogue steward, accounting package, targets…)
+- [ ] Hardware bake-off: scanners, 80 mm receipt printer, 50 × 25 mm label printer, cash drawer, two counter devices; record results in docs/decisions
+- [ ] Prototype tests with three cashiers and the superintendent pharmacist (Make prototype as of Prompt 4)
+- [ ] Export current product, stock and supplier data to size migration
+
+## Phase 1 — Foundation (to 26 Feb 2027)
+
+- [ ] ADR 0004: authentication (library choice, sessions, MFA for Owner, device enrolment and offline tokens)
+- [ ] Postgres-backed `SyncStore` and repositories; API connects as a non-superuser role
+- [ ] Organization, legal entity, premises, warehouse, stock location CRUD with audit (AC-01, AC-02)
+- [ ] Users, role assignments, professional credentials with evidence upload (AC-04)
+- [ ] Premises activation flow and readiness checklist screen; Compliance Register obligations (AC-03)
+- [ ] Audit service writing hash-chained `audit_events` (AC-27)
+- [ ] Back-office shell: TanStack Router, Tailwind + shadcn/ui, English/Kiswahili switch, "Viewing as" for demos only in non-production
+
+## Phase 2 — Catalogue, rules & ledger (to 9 Apr 2027) · Gate G2
+
+- [ ] Master products, packs with box → strip → tablet hierarchy and pack-break sales **[Make Prompt 4 done in prototype; build for real]** (AC-09)
+- [ ] Regulatory rule versions with pharmacist approval, effective dates, source; historic sales keep their version (AC-05, AC-06)
+- [ ] Premises assortment, price lists with effective dates, TRA tax codes (V2.1 §3)
+- [ ] Batches, posting service for movements, nightly drift check, counts with approval (AC-14)
+- [ ] Inventory screen with Physical / Available / Reserved / Quarantined / Expired columns **[Make Prompt 8]** (AC-07)
+
+## Phase 3 — Procurement & transfers (to 21 May 2027)
+
+- [ ] Suppliers, POs, approval (no stock effect) (AC-10)
+- [ ] Goods receipt with several batches per line, GTIN scan, invoice quantity/price check **[Make Prompt 7]** (AC-10)
+- [ ] Supplier invoices, 3-way match, payables (V2.1 §5)
+- [ ] Transfers with all 7 states, scan-to-verify dispatch and receipt, discrepancy resolution **[Make Prompt 9 §2]** (AC-11, AC-12, AC-13)
+- [ ] Labels with expiry and per-batch internal codes, reprint audit, print agent integration **[Make Prompt 9 §3]**
+- [ ] Recall: block → locate across premises → quarantine/return → disposal evidence **[Make Prompt 9 §5]** (AC-15); cold-chain excursions (AC-16)
+
+## Phase 4 — POS & dispensing, online (to 28 May 2027, parallel with Phase 3)
+
+- [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts (AC-08, AC-17)
+- [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
+- [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
+- [ ] Split tender; mobile money as unverified claims until confirmed **[Make Prompt 9 §1]**
+- [ ] Shifts: opening float, close and count, variance review
+
+## Phase 5 — Offline POS & sync (to 2 Jul 2027) · Gate G3
+
+- [ ] Catalogue/price/rule cache with age policy; restricted items blocked when stale (AC-21)
+- [ ] Sync loop with backoff, Sync Centre screen, conflict review queue (AC-22, AC-23)
+- [ ] Server replay re-checks eligibility, batch and stock; negative projections raised as exceptions (§7.4)
+- [ ] Offline login tokens, revocation on reconnect (AC-20)
+- [ ] Playwright: browser restart, power cut mid-checkout, 72 h offline, 2,000-event backlog (AC-19, AC-24)
+
+## Phase 6 — Hardening & migration (to 30 Jul 2027)
+
+- [ ] External penetration test; privacy review (AC-28)
+- [ ] Backup and restore drill within RPO/RTO (AC-29)
+- [ ] Load test against the V2.1 targets
+- [ ] Migration dry run per pilot branch; SOPs and training in Kiswahili
+- [ ] Fiscal arrangement in place for pilot counters
+
+## Release 2 — in parallel (7 Jun – 3 Sep 2027)
+
+- [ ] Wholesale premises, customers with verification, quotations, credit limits, invoices, partial payments, ageing **[Make Prompt 9 §4]**
+- [ ] Payment aggregator integration with signed callbacks and settlement reconciliation
+- [ ] TRA VFD integration through the approved supplier; fiscal states and credit notes
+- [ ] Accounting journal export; replenishment suggestions; owner dashboards with scope and freshness on every KPI (AC-30)
+
+## Prototype polish not carried over
+
+Layout and copy items from Make Prompt 9 §6–7 (promo card, table overflow, repeated disclaimers) apply to the prototype only. The production UI is designed fresh with the same intent: short counter copy, responsive tables, no marketing in staff views.

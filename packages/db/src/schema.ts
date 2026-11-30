@@ -1,0 +1,90 @@
+/**
+ * Drizzle table definitions for typed queries. They mirror ../migrations/*.sql,
+ * which remain the source of truth: change the SQL first, then this file.
+ */
+import { pgTable, uuid, text, integer, bigint, boolean, date, timestamp, jsonb, primaryKey } from 'drizzle-orm/pg-core'
+
+export const organizations = pgTable('organizations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const premises = pgTable('premises', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  legalEntityId: uuid('legal_entity_id').notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  category: text('category').$type<'Wholesale Pharmacy' | 'Retail Pharmacy' | 'ADDO'>().notNull(),
+  status: text('status').$type<'Active' | 'Inactive'>().notNull(),
+  licenceStatus: text('licence_status')
+    .$type<'Evidence required' | 'Pending verification' | 'Verified' | 'Expired / suspended'>()
+    .notNull(),
+  licenceNumber: text('licence_number'),
+  licenceExpiry: date('licence_expiry'),
+  picAssignment: text('pic_assignment'),
+  sellingEnabled: boolean('selling_enabled').notNull(),
+  region: text('region'),
+})
+
+export const stockLocations = pgTable('stock_locations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id'),
+  warehouseId: uuid('warehouse_id'),
+  name: text('name').notNull(),
+  kind: text('kind').notNull(),
+  sellable: boolean('sellable').notNull(),
+})
+
+export const stockBatches = pgTable('stock_batches', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  batchNumber: text('batch_number').notNull(),
+  expiry: date('expiry').notNull(),
+  status: text('status').$type<'Available' | 'Quarantined' | 'Recalled' | 'Damaged' | 'Suspended'>().notNull(),
+  unitCostTzs: bigint('unit_cost_tzs', { mode: 'number' }).notNull(),
+})
+
+export const inventoryMovements = pgTable('inventory_movements', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  movementType: text('movement_type').notNull(),
+  locationId: uuid('location_id').notNull(),
+  batchId: uuid('batch_id').notNull(),
+  quantity: integer('quantity').notNull(),
+  reason: text('reason').notNull(),
+  sourceDocumentType: text('source_document_type').notNull(),
+  sourceDocumentId: text('source_document_id').notNull(),
+  actorUserId: uuid('actor_user_id').notNull(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  reversesMovementId: uuid('reverses_movement_id'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const stockBalances = pgTable(
+  'stock_balances',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    locationId: uuid('location_id').notNull(),
+    batchId: uuid('batch_id').notNull(),
+    onHand: integer('on_hand').notNull(),
+    reserved: integer('reserved').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.locationId, t.batchId] })],
+)
+
+export const offlineSyncEvents = pgTable('offline_sync_events', {
+  eventId: uuid('event_id').primaryKey(),
+  organizationId: uuid('organization_id').notNull(),
+  terminalId: text('terminal_id').notNull(),
+  sequence: bigint('sequence', { mode: 'number' }).notNull(),
+  schemaVersion: integer('schema_version').notNull(),
+  eventType: text('event_type').notNull(),
+  payload: jsonb('payload').notNull(),
+  status: text('status').$type<'accepted' | 'accepted_with_exception' | 'rejected' | 'review_required'>().notNull(),
+  outcome: jsonb('outcome').notNull(),
+})

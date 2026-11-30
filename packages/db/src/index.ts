@@ -1,0 +1,27 @@
+import postgres from 'postgres'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import * as schema from './schema.ts'
+
+export * as schema from './schema.ts'
+export { migrate } from './migrate.ts'
+
+export function createDb(databaseUrl: string) {
+  const client = postgres(databaseUrl)
+  return { db: drizzle(client, { schema }), client }
+}
+
+/**
+ * Runs `work` in a transaction scoped to one organization. Row-level security
+ * uses app.organization_id, so every tenant query MUST go through this.
+ * The organization comes from the authenticated session, never from the request body.
+ */
+export async function withTenant<T>(
+  client: postgres.Sql,
+  organizationId: string,
+  work: (tx: postgres.TransactionSql) => Promise<T>,
+): Promise<T> {
+  return (await client.begin(async (tx) => {
+    await tx`select set_config('app.organization_id', ${organizationId}, true)`
+    return work(tx)
+  })) as T
+}

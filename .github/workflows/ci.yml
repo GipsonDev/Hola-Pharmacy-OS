@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: hola
+          POSTGRES_PASSWORD: hola
+          POSTGRES_DB: hola
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hola" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://hola:hola@localhost:5432/hola
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Apply migrations to a clean database
+        run: pnpm db:migrate
+      - name: Ledger database tests
+        run: pnpm --filter @hola/db test:db
+      - name: Print agent
+        working-directory: apps/print-agent
+        run: go vet ./... && go test ./...

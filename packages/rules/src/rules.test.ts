@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest'
+import fc from 'fast-check'
+import type { BatchBalance, Premises, ProfessionalCredential, RuleVersion } from '@hola/domain'
+import {
+  premisesActivationIssues,
+  canUsePremises,
+  canApprove,
+  stockBuckets,
+  fefoOrder,
+  baseUnits,
+  validatePacks,
+  productEligibility,
+  activeRuleVersion,
+  saleAmounts,
+} from './index.ts'
+
+const AT = new Date('2026-11-30T09:00:00Z')
+
+const ready: Premises = {
+  id: 'mlg',
+  organizationId: 'org',
+  name: 'Malangali',
+  code: 'MLG',
+  category: 'Retail Pharmacy',
+  status: 'Active',
+  licenceStatus: 'Verified',
+  licenceExpiry: '2027-11-30',
+  picAssignment: 'Fictional PIC',
+  sellingEnabled: true,
+}
+const credential: ProfessionalCredential = { premisesId: 'mlg', status: 'Verified', expiry: '2027-11-30' }
+
+describe('premises activation gate (AC-03, AC-04)', () => {
+  it('allows a fully ready premises', () => {
+    expect(premisesActivationIssues(ready, [credential], AT)).toEqual([])
+  })
+  it('blocks pending verification even with PIC, credential and selling enabled', () => {
+    expect(premisesActivationIssues({ ...ready, licenceStatus: 'Pending verification' }, [credential], AT).join()).toMatch(
+      /licence evidence/,
+    )
+  })
+  it('blocks an expired licence, a blank PIC and selling switched off', () => {
+    const issues = premisesActivationIssues(
+      { ...ready, licenceExpiry: '2026-01-01', picAssignment: '  ', sellingEnabled: false },
+      [credential],
+      AT,
+    ).join(';')
+    expect(issues).toMatch(/licence/)
+    expect(issues).toMatch(/pharmacist-in-charge/)
+    expect(issues).toMatch(/selling/)
+  })
+  it('rejects credentials that are pending, expired, for another premises or missing', () => {
+    for (const creds of [
+      [],
+      [{ ...credential, premisesId: 'mby' }],
+      [{ ...credential, status: 'Pending verification' as const }],
+      [{ ...credential, expiry: '2026-01-01' }],
+      [{ ...credential, expiry: 'not-a-date' }],
+    ]) {
+      expect(premisesActivationIssues(ready, creds, AT).join()).toMatch(/credential/)
+    }
+  })
+  it('blocks when no premises is selected', () => {
+    expect(premisesActivationIssues(undefined, [credential], AT)).toHaveLength(1)
+  })
+})
+
+describe('premises access (AC-02)', () => {
+  it('locks staff roles to assigned premises and fails closed', () => {
+    expect(canUsePremises('Cashier', ['mlg'], 'mlg')).toBe(true)
+    expect(canUsePremises('Cashier', ['mlg'], 'mby')).toBe(false)
+    expect(canUsePremises('PharmTech', [], 'mlg')).toBe(false)
+    expect(canUsePremises('General Manager', ['mlg'], 'mby')).toBe(false)
+    expect(canUsePremises('Owner', [], 'mby')).toBe(true)
+    expect(canUsePremises('System Administrator', ['mlg'], 'mlg')).toBe(false)
+  })
+  it('only a pharmacist approves controlled dispensing and rule changes', () => {
+    expect(canApprove('Superintendent / PIC', 'controlled.dispense')).toBe(true)
+    expect(canApprove('Owner', 'controlled.dispense')).toBe(false)
+    expect(canApprove('Owner', 'rule.change')).toBe(false)
+  })
+})
+
+describe('stock buckets (AC-07)', () => {
+  const batch: BatchBalance = { physical: 100, reserved: 20, status: 'Available', expiry: '2028-01-01' }
+  it('splits sellable stock', () => {
+    expect(stockBuckets(batch, AT, 5)).toEqual({ physical: 100, available: 75, reserved: 25, quarantined: 0, expired: 0 })
+  })
+  it('puts expired stock in its own bucket', () => {
+    expect(stockBuckets({ ...batch, physical: 24, reserved: 0, expiry: '2026-10-31' }, AT)).toEqual({
+      physical: 24,
+      available: 0,
+      reserved: 0,
+      quarantined: 0,
+      expired: 24,
+    })
+  })
+  it('always adds up to physical', () => {
+    const status = fc.constantFrom('Available', 'Quarantined', 'Recalled', 'Damaged', 'Suspended' as const)
+    const expiry = fc.constantFrom('2025-01-01', '2026-11-30', '2026-12-01', '2030-06-30', 'bad')
+    fc.assert(
+      fc.property(fc.nat(100_000), fc.nat(100_000), fc.nat(1_000), status, expiry, (physical, reserved, pending, s, e) => {
+        const b = stockBuckets({ physical, reserved, status: s, expiry: e }, AT, pending)
+        expect(b.available + b.reserved + b.quarantined + b.expired).toBe(b.physical)
+        expect(Object.values(b).every((n) => n >= 0)).toBe(true)
+      }),
+    )
+  })
+  it('FEFO picks the earliest valid expiry and skips blocked batches', () => {
+    const order = fefoOrder(
+      [
+        { id: 'late', physical: 10, reserved: 0, status: 'Available', expiry: '2028-01-01' },
+        { id: 'early', physical: 10, reserved: 0, status: 'Available', expiry: '2027-01-01' },
+        { id: 'expired', physical: 10, reserved: 0, status: 'Available', expiry: '2026-01-01' },
+        { id: 'recalled', physical: 10, reserved: 0, status: 'Recalled', expiry: '2026-12-31' },
+      ],
+      AT,
+    )
+    expect(order.map((b) => b.id)).toEqual(['early', 'late'])
+  })
+})
+
+describe('unit of measure (AC-09)', () => {
+  const packs = [
+    { code: 'BOX', label: 'Box (10 strips)', factor: 100 },
+    { code: 'STRIP', label: 'Strip (10 tablets)', factor: 10 },
+    { code: 'TAB', label: 'Tablet', factor: 1 },
+  ]
+  it('converts packs to base units', () => {
+    expect(baseUnits(1, packs[0]!)).toBe(100)
+    expect(baseUnits(3, packs[1]!)).toBe(30)
+    expect(() => baseUnits(0.5, packs[1]!)).toThrow(RangeError)
+  })
+  it('validates a pack hierarchy', () => {
+    expect(validatePacks(packs)).toEqual([])
+    expect(validatePacks([{ code: 'BOX', label: 'Box', factor: 100 }])).toHaveLength(1)
+  })
+})
+
+describe('product eligibility (AC-05, AC-06)', () => {
+  const rule = (over: Partial<RuleVersion> = {}): RuleVersion => ({
+    productId: 'amox',
+    version: 1,
+    status: 'Approved',
+    permittedCategories: ['Retail Pharmacy', 'Wholesale Pharmacy'],
+    prescriptionRequired: true,
+    effectiveFrom: '2026-11-01',
+    effectiveTo: null,
+    ...over,
+  })
+  it('an ADDO cannot sell a product outside its ruleset, whatever the stock', () => {
+    expect(
+      productEligibility({ productId: 'amox', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
+        .status,
+    ).toBe('notPermittedAtOutlet')
+  })
+  it('unclassified products are not saleable', () => {
+    expect(
+      productEligibility({
+        productId: 'amox',
+        premises: { category: 'Retail Pharmacy' },
+        ruleVersions: [rule({ status: 'Pending review' })],
+        online: true,
+        at: AT,
+      }).status,
+    ).toBe('notClassified')
+  })
+  it('prescription medicines need review online and are blocked offline', () => {
+    const base = { productId: 'amox', premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule()], at: AT }
+    expect(productEligibility({ ...base, online: true }).status).toBe('prescriptionRequired')
+    expect(productEligibility({ ...base, online: false }).status).toBe('blockedOffline')
+  })
+  it('uses the latest approved version in force on the date', () => {
+    const versions = [rule({ version: 1 }), rule({ version: 2, effectiveFrom: '2027-01-01' })]
+    expect(activeRuleVersion(versions, 'amox', AT)?.version).toBe(1)
+    expect(activeRuleVersion(versions, 'amox', new Date('2027-02-01T00:00:00Z'))?.version).toBe(2)
+  })
+})
+
+describe('sale amounts', () => {
+  it('enforces discount permission, reason and ceiling', () => {
+    expect(saleAmounts({ subtotal: 10000, discount: 500, role: 'Cashier', reason: 'x', ceilingPercent: 10 })).toHaveProperty(
+      'error',
+    )
+    expect(saleAmounts({ subtotal: 10000, discount: 1001, role: 'Owner', reason: 'ok', ceilingPercent: 10 })).toHaveProperty(
+      'error',
+    )
+    expect(saleAmounts({ subtotal: 10000, discount: 1000, role: 'Owner', reason: 'ok', ceilingPercent: 10 })).toEqual({
+      subtotal: 10000,
+      discount: 1000,
+      total: 9000,
+    })
+  })
+})
