@@ -1,6 +1,6 @@
 # 0004 — Authentication
 
-Status: **Proposed**, 2 Dec 2026 · open questions answered (see the end); awaiting approval before Phase 1 Step 1.2
+Status: **Accepted**, 2 Dec 2026 (PR #11). Amended in Step 1.2 with the approved changes, the unlock paths and the spike's findings (see "Changes in Step 1.2" below).
 
 ## Requirements (from the spec)
 
@@ -52,13 +52,58 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 | Sign-in | Back office: email + password. Cashiers and staff without email: **staff number** + password via the `username` plugin, with an internal placeholder email that is never mailed. A manager resets their passwords; no SMS. | `users.email` is optional; no SMS provider or staff phone numbers needed |
 | Password hashing | **Argon2id** via `@node-rs/argon2` (documented `password.hash/verify` override) | OWASP's first choice; replaces scrypt |
 | Password rules | Minimum 10 characters, no composition rules, `haveIBeenPwned` check on set/change (sends only a 5-character hash prefix) | NIST-style; blocks known-breached passwords |
-| Lockout | Our `hooks.before` on sign-in: after 5 failed passwords for an account, lock it for 15 minutes and audit it; per-IP rate limit stays on, stored in the database | Better Auth has none for passwords |
+| Lockout | Our `hooks.before` on sign-in: after 5 failed passwords for an account, lock it for 15 minutes and audit it; a locked account gets the same answer as a wrong password; per-IP rate limit stays on, stored in the database. Failed TOTP codes use Better Auth's own two-factor lockout (10 failures, 15 minutes). Unlock paths: see "Unlocking" below | Better Auth has none for passwords |
 | MFA | TOTP + backup codes at sign-in, **required** for Owner, General Manager, System Administrator and Superintendent / PIC: until they enrol, their session can only reach the enrolment screen (our hook, since the plugin is opt-in) | R1 |
 | Sessions | Database sessions; `session.cookieCache` **off**. Back office: ends after **1 hour idle** (`expiresIn` 1 hour, sliding with `updateAge` 5 minutes) and after **12 hours** at most (our hook compares the session's creation time, since Better Auth has no absolute cap). POS: ends at sign-out or shift close, 12 hours at most. | R2: revocation takes effect on the next request; shared office PCs do not stay signed in |
-| Suspension | Suspending a user (our `users.status`) calls `revokeUserSessions` and revokes their offline grants | R2 |
+| Suspension | Our `users.status`. The caller hook checks it on every request; a suspended user's sessions are deleted at once, sign-in is refused, and (Phase 5) their offline grants are revoked. The Better Auth admin plugin is **not** used, so there is no second "role" field next to ours | R2 |
 | Cookies and CSRF | `HttpOnly`, `Secure`, `SameSite=Strict` session cookie; Origin check on every state-changing request; `trustedOrigins` lists the back office and POS origins only | R8 |
-| Audit | `hooks.after` and `databaseHooks` write sign-in, failed sign-in, sign-out, MFA enrol/verify, lockout and revocation events to the audit service, with no passwords, codes or tokens in them | R9 |
-| Not used | Social sign-in, magic links, impersonation (the admin plugin's impersonation stays disabled) | Not needed; impersonation conflicts with accountability |
+| Audit | `hooks.after` and `databaseHooks` record sign-in, failed sign-in, sign-out, MFA failures, lockout, unlock and revocation events, with no passwords, codes or tokens in them. Until the hash-chained audit service exists (Step 1.7) they go to the structured log as `auth.*` events | R9 |
+| Not used | Social sign-in, magic links, the admin plugin (and with it impersonation) | Not needed; impersonation conflicts with accountability |
+
+### Unlocking (condition d)
+
+| Who is locked | How it is unlocked | Logged as |
+| --- | --- | --- |
+| Anyone | Automatically after 15 minutes | — |
+| An Owner | **MFA recovery** only: `POST /v1/auth-recovery/owner-unlock` with their full login (`<login_code>.<staff number>`, e.g. `hola.owner-001`) or email and a current TOTP code or an unused backup code (used once). It clears the password lockout; it does not sign them in. Every refusal looks the same and takes the same minimum time. Attempts count on a recovery counter of their own (5 failures lock recovery for 1 hour), never on Better Auth's two-factor lock, so attacking recovery cannot stop the Owner signing in normally with password + TOTP. The route is also limited to 5 attempts per minute per address. No user can unlock an Owner. If an attack keeps the Owner locked out, the database owner can run **break-glass**: `pnpm db:break-glass --login <owner login or email> --reason "<why>"` clears the Owner's password, recovery and TOTP locks (it changes neither password nor MFA and signs nobody in). Owner accounts only; suspended users are refused; every use is written to `auth.break_glass_log`, which the API role cannot read or change. | `auth.unlock.mfa_recovery`, failures `auth.unlock.mfa_recovery_failure`; break-glass in `auth.break_glass_log` |
+| A Superintendent / PIC | An **Owner** only, with a reason: `POST /v1/identity/users/:userId/unlock`. | `auth.unlock` with actor, target, organization and reason |
+| Any other user | An **Owner**, or a **General Manager** for staff whose every premises is one of theirs and who hold no manager and no Superintendent / PIC role (`canUnlockUser` in `packages/rules`), with a reason: `POST /v1/identity/users/:userId/unlock`. Nobody unlocks themselves this way. | `auth.unlock` with actor, target, organization and reason |
+
+### Changes in Step 1.2 (approved 2 Dec 2026, or found by the spike)
+
+- No Better Auth admin plugin: suspension uses `users.status` and deletes sessions (above).
+- Auth events go to the structured log until Step 1.7.
+- Public sign-up is disabled, and that also blocks Better Auth's server-side sign-up call. Logins are created only by `createStaffLogin()` through Better Auth's internal adapter, for an existing user of the organization.
+- Staff numbers need a custom username rule: 3–30 letters, digits and hyphens (the plugin's default rejects hyphens).
+- Better Auth's generated schema uses `text` ids and timestamps without time zone; our `auth` tables use `uuid` and `timestamptz` (migration 0002), which the Drizzle adapter accepts.
+- With MFA on, the password step creates no session; our hooks record it as `auth.sign_in.mfa_pending`, not as a sign-in, and decide that from the user's MFA flag because the two-factor plugin sets its response after our hook runs.
+- `app_login_context()` is the only lookup before a tenant is known: `SECURITY DEFINER`, `search_path = pg_catalog, public, auth`, executable by `hola_app` only. Its owner must bypass row-level security; migration 0002 refuses to run otherwise.
+- Pinned versions: `better-auth`, `@better-auth/core`, `@better-auth/drizzle-adapter` 1.7.29; `@better-auth/utils` 0.5.1 (it has no 1.7.29 release).
+
+### Hardening from the security review of Step 1.2
+
+- **Only the Better Auth endpoints we use exist** (sign-in, sign-out, get-session, change-password, two-factor enable / verify / backup codes); everything else, including sign-up, username availability, profile and username changes and MFA disable, answers 404. Usernames (staff numbers) are immutable.
+- **"Trust this device" is refused**, so MFA is asked at every sign-in.
+- **`/v1/auth/*` applies the same session policy as our routes**: suspended users and sessions past 12 hours are stopped there too.
+- **Lockout is race-free**: each attempt is counted before the password is checked, in one statement; a locked account is refused, and the refusal costs the same as checking a wrong password.
+- **Rate limits use the real client address.** The API sets the address Better Auth sees from the connection, never from a client header; behind a reverse proxy set `TRUST_PROXY` to the exact number of proxies.
+- **Backup codes are spent with a compare-and-swap**, so one code cannot be used twice at the same moment.
+- **The API role's grants are table by table**: no UPDATE or DELETE on `inventory_movements` and `audit_events`, no direct writes to `stock_balances` (the movement trigger now runs as its owner, with a fixed `search_path`), and future tables get SELECT and INSERT only unless their migration says otherwise. `organizations` now has row-level security.
+- **`pnpm db:roles` refuses** the migration owner, `hola_app` itself, superusers, BYPASSRLS roles, roles that own objects and roles that belong to any group other than `hola_app`, and sends the password (printable ASCII only) as a SCRAM verifier so it never appears in database logs.
+- **No endpoint hands out MFA secrets after enrolment**: `/two-factor/get-totp-uri` and `/two-factor/generate-backup-codes` are not exposed; the TOTP URI and backup codes are shown once, at enrolment. Wrong passwords on `/change-password` and `/two-factor/enable` count towards the account lockout, and a locked account gets the same answer as a wrong password there too.
+- **The stock views run with the caller's rights** (`security_invoker`), so row-level security applies to them; before, they ran as their owner and showed every organization's balances.
+- **The balance trigger refuses cross-tenant movements**: running as its owner, it checks that the location, batch and actor belong to the movement's organization (foreign keys alone only check that the ids exist).
+- Known limitation: a failed TOTP code at sign-in (`auth.mfa.failure`) is logged without the user, because Better Auth identifies the pending sign-in only by its cookie.
+
+### Decided 2 Dec 2026
+
+- **Staff numbers are unique per organization.** Each organization has a `login_code` (2–12 lowercase letters or digits); the stored login is `<login_code>.<staff number>`, e.g. `hola.mlg-0042`. Two organizations can use the same staff number; inside one it stays unique, and creating a login can only reveal clashes within your own organization. On an enrolled POS terminal (PR C) the terminal knows its organization, so cashiers type only their staff number. Emails stay unique across all organizations: an email identifies one person. A login cannot be created until the organization has a login code. Setting the code is a database-owner task: the API role may only rename its organization, and a trigger refuses any change to a login code once it is set (every login contains it, and a freed code could be claimed by another organization). Two logins created for the same staff number at the same moment end in one success and one `409`.
+- **Break-glass for Owner accounts only**, run by the database owner and logged (see "Unlocking"). An attack can still keep an Owner's password and recovery locked while it continues; break-glass is how the Owner gets back in. Keying the recovery lock on account and client address, and alerting on repeated lockouts, remain possible later improvements.
+- **Only an Owner can unlock a Superintendent / PIC** (`canUnlockUser`).
+
+Known limitations, accepted for now (fourth review): if a password check that never ran and a wrong-password attempt are reserved concurrently, releasing the first can lift the lock the second set (at most about one extra guess, and only with an open session); a reservation is left counted if the request fails with an unexpected server error rather than an auth error.
+
+Also from the third review: wrong-password checks on `/change-password` and `/two-factor/enable` count towards the lockout only when the current password was actually checked and wrong (a rejected new password does not count), and the balance trigger also refuses reversals that point at another organization's movement.
 
 ### 2. Terminals: enrolment and device identity (ours)
 

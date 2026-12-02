@@ -9,8 +9,10 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run --passWithNoTests --exclude '**/*.db.test.ts'",
-    "test:db": "vitest run src/ledger.db.test.ts",
-    "migrate": "tsx src/migrate.ts"
+    "test:db": "vitest run .db.test.ts --no-file-parallelism",
+    "migrate": "tsx src/migrate.ts",
+    "roles": "tsx src/roles.ts",
+    "break-glass": "tsx src/break-glass.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

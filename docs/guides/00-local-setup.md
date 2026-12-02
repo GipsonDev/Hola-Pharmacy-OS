@@ -64,7 +64,36 @@ pnpm --filter @hola/pos dev     # http://localhost:5174
 - Keep permission prompts on. Approve file edits, but read every `git push`, `pnpm add` and migration command before approving.
 - The Playwright MCP server in `.mcp.json` starts on first use (it needs `npx` and downloads a browser the first time).
 
-## 6. Fresh database
+## 6. Database roles and sign-in settings
+
+The API never connects as the database owner: superusers and roles with `BYPASSRLS` skip row-level security, which is what keeps organizations apart (AC-01).
+
+| Role | What it is | Created by |
+| --- | --- | --- |
+| Migration owner (`hola` locally) | Owns the schema and runs `pnpm db:migrate`. Must be superuser or have `BYPASSRLS` (migration 0002 checks), because the login lookup function runs with its rights. | Docker locally; your hosting setup in production |
+| `hola_app` | Group role with the API's table privileges. No login. | Migration 0002 |
+| `hola_api` (name from `API_DATABASE_URL`) | The login the API uses. Member of `hola_app`, never superuser or `BYPASSRLS`. | `pnpm db:roles` |
+
+After migrating, and whenever the API password changes:
+
+```bash
+pnpm db:migrate
+pnpm db:roles   # reads DATABASE_URL (owner) and API_DATABASE_URL (API login) from .env
+```
+
+Then fill the sign-in settings in `.env` (see `.env.example`): `BETTER_AUTH_SECRET` (at least 32 random characters, never committed), `BETTER_AUTH_URL` and `AUTH_TRUSTED_ORIGINS`. The API refuses to start without `API_DATABASE_URL` and `BETTER_AUTH_SECRET`.
+
+Before creating staff logins, give the organization a login code (2–12 lowercase letters or digits, e.g. `hola`): logins are `<login code>.<staff number>`, so staff numbers only need to be unique within the organization. Setting it is a database-owner step (the API cannot change it), and it can never change afterwards, so choose it carefully: `update organizations set login_code = 'hola' where id = '<organization id>';` run as the owner.
+
+**Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):
+
+```bash
+pnpm db:break-glass --login hola.owner-001 --reason "Owner locked out by repeated attempts, identity confirmed in person"
+```
+
+In production, use a long random password for the API role, keep it and `BETTER_AUTH_SECRET` in the host's secret store, and run `pnpm db:roles` from the deployment, not from a laptop.
+
+## 7. Fresh database
 
 To start over with an empty database:
 

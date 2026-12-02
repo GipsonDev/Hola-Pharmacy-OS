@@ -7,12 +7,19 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run --exclude '**/*.db.test.ts'",
+    "test:db": "vitest run .db.test.ts --no-file-parallelism"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.29",
+    "@better-auth/drizzle-adapter": "1.7.29",
+    "@better-auth/utils": "0.5.1",
+    "@fastify/rate-limit": "11.3.0",
     "@hola/db": "workspace:*",
     "@hola/domain": "workspace:*",
     "@hola/rules": "workspace:*",
+    "@node-rs/argon2": "2.2.2",
+    "better-auth": "1.7.29",
     "fastify": "^5.12.8",
     "zod": "^4.6.7"
   },
