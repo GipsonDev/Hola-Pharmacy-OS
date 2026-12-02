@@ -53,7 +53,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts (AC-08, AC-17)
 - [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
 - [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
-- [ ] Split tender; mobile money as unverified claims until confirmed **[Make Prompt 9 §1]**
+- [ ] Split tender and Snippe mobile-money collection (USSD push, signed webhooks, status fallback); tenders unverified until confirmed **[Make Prompt 9 §1]** (AC-25)
 - [ ] Shifts: opening float, close and count, variance review
 
 ## Phase 5 — Offline POS & sync (to 2 Jul 2027) · Gate G3
@@ -75,7 +75,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 ## Release 2 — in parallel (7 Jun – 3 Sep 2027)
 
 - [ ] Wholesale premises, customers with verification, quotations, credit limits, invoices, partial payments, ageing **[Make Prompt 9 §4]**
-- [ ] Payment aggregator integration with signed callbacks and settlement reconciliation
+- [ ] Snippe settlement reconciliation (daily match, fees, mismatch review queue); collection itself is built in Phase 4
 - [ ] TRA VFD integration through the approved supplier; fiscal states and credit notes
 - [ ] Accounting journal export; replenishment suggestions; owner dashboards with scope and freshness on every KPI (AC-30)
 
