@@ -53,9 +53,36 @@ alter table organizations force row level security;
 create policy tenant_isolation on organizations using (id = app_current_org()) with check (id = app_current_org());
 
 -- The balance projection is written by the movement trigger, not by the API role, which
--- has no write access to stock_balances: run the trigger with its owner's rights.
-alter function apply_movement_to_balance() security definer set search_path = pg_catalog, public;
+-- has no write access to stock_balances: the trigger runs with its owner's rights. Because
+-- the owner bypasses row-level security, the trigger itself refuses a movement that names a
+-- location, batch or actor of another organization (foreign keys only check that ids exist).
+create or replace function apply_movement_to_balance() returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if not exists (select 1 from public.stock_locations where id = new.location_id and organization_id = new.organization_id)
+     or not exists (select 1 from public.stock_batches where id = new.batch_id and organization_id = new.organization_id)
+     or (new.actor_user_id is not null
+         and not exists (select 1 from public.users where id = new.actor_user_id and organization_id = new.organization_id))
+  then
+    raise exception 'Movement refers to a location, batch or user of another organization'
+      using errcode = 'insufficient_privilege';
+  end if;
+  insert into public.stock_balances (organization_id, location_id, batch_id, on_hand)
+  values (new.organization_id, new.location_id, new.batch_id, new.quantity)
+  on conflict (location_id, batch_id)
+  do update set on_hand = stock_balances.on_hand + excluded.on_hand, updated_at = now();
+  return new;
+end $$;
 revoke execute on function apply_movement_to_balance() from public;
+
+-- These views read stock_balances and inventory_movements. Run them with the caller's
+-- rights, so row-level security applies (a view runs as its owner by default, and the owner
+-- bypasses RLS: every tenant's rows would be visible).
+alter view stock_balance_drift set (security_invoker = true);
+alter view negative_stock_exceptions set (security_invoker = true);
 
 -- ---------------------------------------------------------------- auth schema (Better Auth)
 create schema auth;

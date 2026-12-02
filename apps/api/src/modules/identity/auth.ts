@@ -38,18 +38,15 @@ const MFA_VERIFY_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify
  * profile and username changes, MFA disable, session listing, password reset by email…)
  * answers 404 (ADR 0004, review of Step 1.2).
  */
-const ALLOWED_PATHS = new Set([
-  ...SIGN_IN_PATHS,
-  ...MFA_VERIFY_PATHS,
-  '/sign-out',
-  '/get-session',
-  '/change-password',
-  '/two-factor/enable',
-  '/two-factor/get-totp-uri',
-  '/two-factor/generate-backup-codes',
-  '/ok',
-  '/error',
-])
+/**
+ * Endpoints behind a session that also check the password: their wrong-password attempts count
+ * towards the same account lockout as sign-in (review of Step 1.2, N3).
+ */
+const PASSWORD_CHECK_PATHS = new Set(['/change-password', '/two-factor/enable'])
+// Not exposed: '/two-factor/get-totp-uri' and '/two-factor/generate-backup-codes' hand out the
+// TOTP secret or new codes to anyone with an open session and the password. The URI and the
+// backup codes are given once, at enrolment ('/two-factor/enable').
+const ALLOWED_PATHS = new Set([...SIGN_IN_PATHS, ...MFA_VERIFY_PATHS, ...PASSWORD_CHECK_PATHS, '/sign-out', '/get-session', '/ok', '/error'])
 /** Paths that carry no session, or must work whatever the session state is. */
 const NO_SESSION_POLICY = new Set([...SIGN_IN_PATHS, '/sign-out', '/ok', '/error'])
 
@@ -157,6 +154,11 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
           audit.record({ action: tooOld ? 'auth.session.expired_absolute' : 'auth.session.revoked_inactive', authUserId: current.user.id })
           throw APIError.from('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in required' })
         }
+        if (PASSWORD_CHECK_PATHS.has(ctx.path) && (await repo.reserveAttempt(current.user.id)) === null) {
+          await burnPasswordCheck(ctx.body)
+          audit.record({ action: 'auth.sign_in.refused_locked', authUserId: current.user.id, detail: { path: ctx.path } })
+          throw APIError.from('BAD_REQUEST', { code: 'INVALID_PASSWORD', message: 'Invalid password' }) // same answer as a wrong password
+        }
       }),
       after: createAuthMiddleware(async (ctx) => {
         const returned = ctx.context.returned
@@ -174,6 +176,19 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
           // MFA users always get the second-factor step (trust-device is refused above), so the flag
           // is reliable; the two-factor plugin sets its response after this hook runs.
           audit.record({ action: target.twoFactorEnabled ? 'auth.sign_in.mfa_pending' : 'auth.sign_in.success', authUserId: target.id })
+          return
+        }
+        if (PASSWORD_CHECK_PATHS.has(ctx.path)) {
+          const current = await getSessionFromCtx(ctx).catch(() => null)
+          if (!current) return
+          if (isApiError(returned)) {
+            if (returned.body?.code !== 'INVALID_PASSWORD') return
+            audit.record({ action: 'auth.sign_in.failure', authUserId: current.user.id, detail: { path: ctx.path } })
+            const state = await repo.failureState(current.user.id)
+            if (state && state.locked && state.count === LOCKOUT_THRESHOLD) audit.record({ action: 'auth.lockout', authUserId: current.user.id })
+          } else {
+            await repo.clearFailures(current.user.id) // the password was right
+          }
           return
         }
         if (MFA_VERIFY_PATHS.has(ctx.path)) {

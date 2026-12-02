@@ -497,3 +497,24 @@ describe('review of Step 1.2: fixes', () => {
     }
   })
 })
+
+describe('re-review of Step 1.2 (N3)', () => {
+  it('the endpoints that hand out the TOTP secret or new backup codes do not exist', async () => {
+    const { jar } = await enrolMfa(uname('gm_a1'))
+    expect((await call('POST', '/v1/auth/two-factor/get-totp-uri', { jar, body: { password: PW } })).statusCode).toBe(404)
+    expect((await call('POST', '/v1/auth/two-factor/generate-backup-codes', { jar, body: { password: PW } })).statusCode).toBe(404)
+  })
+
+  it('wrong passwords on change-password count towards the account lockout', async () => {
+    const victim = uname('cash_a2')
+    await owner`delete from auth.login_failure where user_id = (select id from auth."user" where username = ${victim})`
+    const { jar } = await signIn(victim)
+    const answers = []
+    for (let i = 0; i < 6; i++)
+      answers.push(await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: 'wrong ' + i, newPassword: 'another long password 1' } }))
+    expect(answers.map((r) => r.statusCode)).toEqual([400, 400, 400, 400, 400, 400])
+    expect(new Set(answers.map((r) => r.json().code))).toEqual(new Set(['INVALID_PASSWORD'])) // locked looks the same
+    expect((await signIn(victim)).res.statusCode).toBe(401) // and sign-in is now locked too
+    await owner`delete from auth.login_failure where user_id = (select id from auth."user" where username = ${victim})`
+  })
+})

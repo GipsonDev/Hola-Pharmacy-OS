@@ -185,3 +185,62 @@ describe('db:roles guards (review of Step 1.2, finding 9)', () => {
     expect(one!.ok).toBe(1)
   })
 })
+
+describe('re-review of Step 1.2 (N1, N2, N4)', () => {
+  const stockFor = async (org: string) => {
+    const [le] = await owner`insert into legal_entities (organization_id, legal_name) values (${org}, 'LE') returning id`
+    const [p] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category)
+      values (${org}, ${le!.id}, ${'Q' + randomUUID().slice(0, 6)}, 'Q', 'Retail Pharmacy') returning id`
+    const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${org}, ${p!.id}, 'Main', 'Store') returning id`
+    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${org}, 'Demo', 'tablet') returning id`
+    const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry, unit_cost_tzs)
+      values (${org}, ${prod!.id}, ${'B' + randomUUID().slice(0, 6)}, '2028-06-30', 100) returning id`
+    return { location: loc!.id as string, batch: batch!.id as string }
+  }
+
+  it('N1 (AC-01): the stock views apply row-level security to the caller', async () => {
+    const b = await stockFor(ids.org_b!)
+    await owner`insert into stock_balances (organization_id, location_id, batch_id, on_hand) values (${ids.org_b!}, ${b.location}, ${b.batch}, -3)`
+    for (const view of ['negative_stock_exceptions', 'stock_balance_drift'])
+      expect(await api.unsafe(`select * from ${view}`)).toHaveLength(0) // no tenant: nothing
+    const asA = await withTenant(api, ids.org_a!, (tx) => tx`select organization_id from negative_stock_exceptions`)
+    expect(asA.every((r) => r.organization_id === ids.org_a)).toBe(true)
+    const asB = await withTenant(api, ids.org_b!, (tx) => tx`select batch_id from negative_stock_exceptions`)
+    expect(asB.map((r) => r.batch_id)).toContain(b.batch)
+  })
+
+  it('N2 (AC-01): a movement naming another organization\'s location or batch is refused', async () => {
+    const b = await stockFor(ids.org_b!)
+    const key = randomUUID()
+    await expect(
+      withTenant(api, ids.org_a!, (tx) => tx`
+        insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
+          source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
+        values (${ids.org_a!}, 'purchase_receipt', ${b.location}, ${b.batch}, 5, 'test', 'test', ${key}, ${ids.user_a!}, ${key}, now())`),
+    ).rejects.toThrow(/another organization/)
+    const [bal] = await owner`select count(*)::int as n from stock_balances where batch_id = ${b.batch}`
+    expect(bal!.n).toBe(0)
+  })
+
+  it('N4: db:roles refuses hola_app itself, roles in other groups, and non-ASCII passwords', async () => {
+    const u = (name: string, password = 'long-enough-password') => {
+      const x = new URL(url)
+      x.username = name
+      x.password = password
+      return x.toString()
+    }
+    await expect(ensureApiLoginRole(owner, u('hola_app'))).rejects.toThrow(/group role/)
+    const [me] = await owner`select current_user as name`
+    await owner.unsafe(`
+      do $$ begin
+        if not exists (select from pg_roles where rolname = 'hola_member_dbtest') then create role hola_member_dbtest login; end if;
+      end $$;`)
+    await owner.unsafe(`grant "${me!.name}" to hola_member_dbtest`)
+    try {
+      await expect(ensureApiLoginRole(owner, u('hola_member_dbtest'))).rejects.toThrow(/member of roles other than hola_app/)
+    } finally {
+      await owner.unsafe(`revoke "${me!.name}" from hola_member_dbtest`) // never leave a member of the owner role behind
+    }
+    await expect(ensureApiLoginRole(owner, u('hola_api_dbtest', 'pässwörd-long-enough'))).rejects.toThrow(/printable ASCII/)
+  })
+})

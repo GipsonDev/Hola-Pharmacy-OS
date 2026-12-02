@@ -88,12 +88,16 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 - **Rate limits use the real client address.** The API sets the address Better Auth sees from the connection, never from a client header; behind a reverse proxy set `TRUST_PROXY` to the exact number of proxies.
 - **Backup codes are spent with a compare-and-swap**, so one code cannot be used twice at the same moment.
 - **The API role's grants are table by table**: no UPDATE or DELETE on `inventory_movements` and `audit_events`, no direct writes to `stock_balances` (the movement trigger now runs as its owner, with a fixed `search_path`), and future tables get SELECT and INSERT only unless their migration says otherwise. `organizations` now has row-level security.
-- **`pnpm db:roles` refuses** the migration owner, superusers, BYPASSRLS roles and roles that own objects, and sends the password as a SCRAM verifier so it never appears in database logs.
+- **`pnpm db:roles` refuses** the migration owner, `hola_app` itself, superusers, BYPASSRLS roles, roles that own objects and roles that belong to any group other than `hola_app`, and sends the password (printable ASCII only) as a SCRAM verifier so it never appears in database logs.
+- **No endpoint hands out MFA secrets after enrolment**: `/two-factor/get-totp-uri` and `/two-factor/generate-backup-codes` are not exposed; the TOTP URI and backup codes are shown once, at enrolment. Wrong passwords on `/change-password` and `/two-factor/enable` count towards the account lockout, and a locked account gets the same answer as a wrong password there too.
+- **The stock views run with the caller's rights** (`security_invoker`), so row-level security applies to them; before, they ran as their owner and showed every organization's balances.
+- **The balance trigger refuses cross-tenant movements**: running as its owner, it checks that the location, batch and actor belong to the movement's organization (foreign keys alone only check that the ids exist).
+- Known limitation: a failed TOTP code at sign-in (`auth.mfa.failure`) is logged without the user, because Better Auth identifies the pending sign-in only by its cookie.
 
 ### Open (needs a decision)
 
 - **Staff numbers and emails are unique across all organizations** (`auth.user`). Creating a login can reveal that another organization already uses a staff number, and two pharmacies cannot both use `0001`. Options: prefix staff numbers per organization (for example the organization's short code), or accept it for Release 1, which has one organization.
-- **Break-glass**: if someone keeps locking an Owner's password and recovery, the Owner waits out the locks (15 minutes / 1 hour). A documented database procedure to clear an Owner's locks, run by the database owner with a logged reason, is not written yet.
+- **Break-glass**: anyone who knows an Owner's staff number or email can keep the Owner's password locked (5 tries every 15 minutes) and MFA recovery locked (5 tries every hour) for as long as they keep trying. Waiting does not end such an attack; the Owner stays out until it stops. Options, not yet decided: a documented database procedure to clear an Owner's locks, run by the database owner with a logged reason; keying the recovery lock on account and client address, so an attacker elsewhere cannot lock the Owner's own network out of recovery; alerting on repeated lockouts.
 - **A General Manager can unlock a Superintendent / PIC** at their premises (as the unlock rule above says). Confirm, or restrict PIC unlocks to the Owner.
 
 ### 2. Terminals: enrolment and device identity (ours)

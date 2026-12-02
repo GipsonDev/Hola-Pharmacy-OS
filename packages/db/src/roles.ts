@@ -29,7 +29,11 @@ export async function ensureApiLoginRole(owner: postgres.Sql, apiDatabaseUrl: st
   const role = decodeURIComponent(url.username)
   const password = decodeURIComponent(url.password)
   if (!ROLE_NAME.test(role)) throw new Error(`API role name must match ${ROLE_NAME}`)
+  if (role === 'hola_app') throw new Error('hola_app is the group role; the API needs its own login role')
   if (password.length < 12) throw new Error('API role password must be at least 12 characters')
+  // Postgres prepares SCRAM passwords with SASLprep; for printable ASCII that is the identity, so
+  // the verifier below is exact. Refuse anything else rather than risk a mismatch.
+  if (!/^[\x21-\x7e]+$/.test(password)) throw new Error('API role password must be printable ASCII without spaces')
 
   // Guards: a misconfigured API_DATABASE_URL must never demote or take over the owner.
   const [me] = await owner`select current_user as name`
@@ -38,10 +42,14 @@ export async function ensureApiLoginRole(owner: postgres.Sql, apiDatabaseUrl: st
     select r.rolsuper, r.rolbypassrls,
       exists (select 1 from pg_class c where c.relowner = r.oid)
       or exists (select 1 from pg_proc p where p.proowner = r.oid)
-      or exists (select 1 from pg_namespace n where n.nspowner = r.oid) as owns_objects
+      or exists (select 1 from pg_namespace n where n.nspowner = r.oid) as owns_objects,
+      exists (select 1 from pg_auth_members m join pg_roles g on g.oid = m.roleid
+              where m.member = r.oid and g.rolname <> 'hola_app') as other_memberships
     from pg_roles r where r.rolname = ${role}`
   if (existing?.rolsuper || existing?.rolbypassrls) throw new Error(`Role ${role} is superuser or BYPASSRLS; refusing to reuse it for the API`)
   if (existing?.owns_objects) throw new Error(`Role ${role} owns database objects; the API role must own nothing`)
+  // Membership of another role could let the API SET ROLE to it (for example the owner).
+  if (existing?.other_memberships) throw new Error(`Role ${role} is a member of roles other than hola_app; refusing to reuse it for the API`)
 
   const verifier = scramSha256Verifier(password)
   const [{ ddl }] = (await owner`
