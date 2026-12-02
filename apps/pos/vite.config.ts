@@ -15,7 +15,14 @@ export default defineConfig({
         display: 'standalone',
         background_color: '#ffffff',
         theme_color: '#147b61',
-        icons: [],
+        // PLACEHOLDER icons (scripts/make-placeholder-icons.mjs) until real branding exists.
+        // Full-bleed with the mark inside the safe zone, so the same files serve as maskable.
+        icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
       workbox: { navigateFallback: '/index.html' },
     }),
