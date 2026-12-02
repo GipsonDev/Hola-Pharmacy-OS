@@ -1,0 +1,3 @@
+# Raw printer bytes: never convert line endings (LF is an ESC/POS command).
+*.bin binary
+*.zpl text eol=lf

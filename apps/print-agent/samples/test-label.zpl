@@ -1,0 +1,11 @@
+^XA
+^FX Hola hardware test label: 50 x 25 mm at 203 dpi (400 x 200 dots). Demo data only.
+^CI28
+^PW400
+^LL200
+^LH0,0
+^FO16,10^A0N,30,30^FDDEMO ITEM A^FS
+^FO16,46^A0N,24,24^FDBatch: DEMO-B2411^FS
+^FO16,74^A0N,24,24^FDExp: 30 NOV 2027^FS
+^FO16,104^BY2^BCN,50,Y,N,N^FDDEMO-B2411^FS
+^XZ
