@@ -22,7 +22,15 @@ export type Caller = {
   roles: AppRole[]
   mfa: { required: boolean; enabled: boolean }
   sessionExpiresAt: Date
+  /** Set when the request also carries a valid token of an ACTIVE terminal (ADR 0004 §2). */
+  terminal?: { id: string; premisesId: string; registerCode: string; label: string }
 }
+
+/** Checks a bearer terminal token for this caller (implemented by the terminals module). */
+export type TerminalCheck = (
+  token: string,
+  caller: Caller,
+) => Promise<{ terminal: NonNullable<Caller['terminal']> } | { status: number; code: string; message: string }>
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -31,6 +39,8 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** Reachable by a user who still has to enrol in MFA (only "who am I"). */
     allowMfaPending?: boolean
+    /** Needs a signed-in user AND a verified, active terminal at a premises they may use. */
+    requireTerminal?: boolean
   }
 }
 
@@ -50,7 +60,13 @@ async function readSession(auth: Auth, req: FastifyRequest, reply: FastifyReply)
   return res.ok ? ((await res.json()) as SessionPayload) : null
 }
 
-export function makeAuthenticate(deps: { auth: Auth; repo: IdentityRepository; audit: AuthAudit; now?: (() => Date) | undefined }): preHandlerAsyncHookHandler {
+export function makeAuthenticate(deps: {
+  auth: Auth
+  repo: IdentityRepository
+  audit: AuthAudit
+  now?: (() => Date) | undefined
+  checkTerminal?: TerminalCheck | undefined
+}): preHandlerAsyncHookHandler {
   const now = deps.now ?? (() => new Date())
   return async function authenticate(req, reply) {
     const s = await readSession(deps.auth, req, reply)
@@ -88,6 +104,17 @@ export function makeAuthenticate(deps: { auth: Auth; repo: IdentityRepository; a
 
     if (caller.mfa.required && !caller.mfa.enabled && !req.routeOptions.config.allowMfaPending) {
       return sendError(reply, 403, 'mfa_enrolment_required', 'Set up two-step verification before continuing')
+    }
+
+    const auth = req.headers.authorization
+    const bearer = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : null
+    if (bearer && deps.checkTerminal) {
+      const result = await deps.checkTerminal(bearer, caller)
+      if ('status' in result) return sendError(reply, result.status, result.code, result.message)
+      caller.terminal = result.terminal
+    }
+    if (req.routeOptions.config.requireTerminal && !caller.terminal) {
+      return sendError(reply, 401, 'terminal_required', 'This needs an enrolled terminal')
     }
   }
 }

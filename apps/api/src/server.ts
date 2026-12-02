@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { createDb } from '@hola/db'
 import { buildApp } from './app.ts'
 import { inMemorySyncStore } from './modules/sync/store.ts'
+import { parseTerminalKeys } from './modules/terminals/tokens.ts'
 
 try {
   process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url))) // local development
@@ -24,6 +25,8 @@ if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROX
 
 const app = buildApp({
   trustProxy,
+  // Terminal token keys "kid:base64url-secret,…": the first signs, all verify (rotation, ADR 0004).
+  terminals: { keys: parseTerminalKeys(required('TERMINAL_JWT_KEYS')) },
   // TODO(phase-1 Step 1.3 / PR C): Postgres sync store, and authenticate with the terminal token.
   sync: { store: inMemorySyncStore(), authenticate: async () => null },
   identity: {

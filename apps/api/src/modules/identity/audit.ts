@@ -20,6 +20,9 @@ export type AuthAuditAction =
   | 'auth.unlock.mfa_recovery'
   | 'auth.unlock.mfa_recovery_failure'
   | 'auth.login.created'
+  | 'terminal.registered'
+  | 'terminal.enrolled'
+  | 'terminal.revoked'
 
 export type AuthAuditEvent = {
   action: AuthAuditAction

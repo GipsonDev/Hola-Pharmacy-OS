@@ -111,7 +111,22 @@ Also from the third review: wrong-password checks on `/change-password` and `/tw
 2. The POS creates a **non-extractable ECDSA P-256 key pair** with WebCrypto, keeps the private key in IndexedDB (it cannot be exported, even by our own code), and sends the public key with the code.
 3. The server stores the terminal: id, organization, premises, register, public key, status (`active`, `revoked`), enrolled by and when.
 4. Online, the terminal proves itself by signing a server challenge and receives a **short-lived terminal token** (JWT via `jose`, 15 minutes). POS API calls need both the user's session and the terminal token. The premises comes from the terminal record (R6, AC-02).
-5. **Revocation:** an Owner or GM marks the terminal revoked; it gets no new tokens, and its current token expires within 15 minutes. Events it already captured still sync and go to review (spec §14.4: assess pending events).
+5. **Revocation (condition b):** an Owner, or a GM of that premises, marks the terminal revoked with a reason. The caller hook checks the terminal's status in the database on **every** terminal-authenticated request, so its still-unexpired token is refused at once; it also gets no new challenge or token. Events it already captured still sync and go to review (spec §14.4: assess pending events). Terminals are never deleted.
+
+**As built (Step 1.2 PR C, migration 0003):**
+
+- `POST /v1/terminals` (Owner, or GM of the premises, signed in with MFA) returns a 10-character enrolment code (`XXXXX-XXXXX`, Crockford base32, single use, 15 minutes); only its SHA-256 is stored.
+- `POST /v1/terminals/enrol` takes the code and a **public** EC P-256 JWK (a key with private parts is refused); `POST /v1/terminals/challenge` returns a one-time nonce (60 seconds); `POST /v1/terminals/token` checks the device's ECDSA P-256 / SHA-256 signature over `hola-terminal-token:<challengeId>:<nonce>` and returns the token. The challenge is used up even when the signature is wrong. These three routes are rate-limited per address and every failure looks the same.
+- Counter requests send the user's session cookie **and** `Authorization: Bearer <terminal token>`. The terminal must belong to the user's organization, be active, and be at a premises the user may work at (AC-02). `GET /v1/terminals/current` is the first route that requires both.
+- The two lookups before a tenant is known, `app_redeem_enrolment()` and `app_terminal_auth()`, are `SECURITY DEFINER` with `search_path = pg_catalog, public, auth`, executable by `hola_app` only (condition a).
+
+**Terminal token keys and rotation (condition c).** Tokens are HS256 JWTs (issuer `hola-api`, audience `hola-terminal`, 15 minutes) whose header carries the `kid` of the key that signed them. Keys come only from the environment, never from the repository:
+
+```
+TERMINAL_JWT_KEYS=2027-01:<base64url secret>,2026-07:<older secret>
+```
+
+Each secret is at least 32 random bytes; kids are unique. The **first** key signs; **every** listed key verifies. To rotate: (1) generate a new key and put it first, keeping the current one second; deploy. (2) After 15 minutes, when no token signed with the old key can still be valid, remove the old key; deploy. To withdraw a leaked key at once, remove it and deploy: every token it signed is refused immediately, and terminals simply fetch a new token with a fresh challenge.
 
 ### 3. Offline login: offline grants (ours)
 

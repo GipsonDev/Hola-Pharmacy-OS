@@ -59,3 +59,12 @@ export function canUnlockUser(actor: StaffAccess, target: StaffAccess): boolean 
   if (target.assignments.some((a) => a.premisesId === null)) return false
   return targetPremises.every((p) => gmPremises.has(p))
 }
+
+/**
+ * Who may register or revoke a POS terminal at a premises (ADR 0004 §2): an Owner, or a
+ * General Manager assigned to that premises (AC-02). Fails closed.
+ */
+export function canManageTerminals(staff: StaffAccess, premisesId: string): boolean {
+  const roles = rolesAtPremises(staff, premisesId)
+  return roles.includes('Owner') || roles.includes('General Manager')
+}

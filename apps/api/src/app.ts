@@ -2,6 +2,8 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { healthRoutes } from './modules/health/routes.ts'
 import { syncRoutes, type SyncDeps } from './modules/sync/routes.ts'
 import { buildIdentity, registerIdentity, type Identity, type IdentityDeps } from './modules/identity/routes.ts'
+import { logAuthAudit } from './modules/identity/audit.ts'
+import { buildTerminals, registerTerminalRoutes, type TerminalsDeps } from './modules/terminals/routes.ts'
 
 /**
  * Modular monolith: one Fastify plugin per spec domain under src/modules/<domain>.
@@ -16,6 +18,8 @@ export type AppDeps = {
   sync: SyncDeps
   /** Sign-in and the caller hook (ADR 0004). Optional only so unit tests can run without a database. */
   identity?: IdentityDeps
+  /** POS terminal enrolment and tokens (ADR 0004 §2). Needs identity. */
+  terminals?: TerminalsDeps
   /**
    * How many reverse proxies to trust for the client address (Fastify trustProxy). Leave unset
    * when the API is reached directly; set to the exact hop count behind a proxy. Rate limits key
@@ -55,9 +59,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })
 
   if (deps.identity) {
-    const identity = buildIdentity(app, deps.identity)
+    const audit = deps.identity.audit ?? logAuthAudit(app.log)
+    const terminals = deps.terminals ? buildTerminals({ sql: deps.identity.sql, audit, keys: deps.terminals.keys }) : null
+    const identity = buildIdentity(app, deps.identity, { audit, ...(terminals ? { checkTerminal: terminals.checkTerminal } : {}) })
     app.decorate('identity', identity)
     registerIdentity(app, identity, { breachedPasswordCheck: deps.identity.config.breachedPasswordCheck })
+    if (terminals) registerTerminalRoutes(app, identity, terminals.serviceDeps)
   } else {
     app.decorate('identity', null)
   }
