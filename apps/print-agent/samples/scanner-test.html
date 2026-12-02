@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hola scanner test</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 1.5rem; max-width: 52rem; }
+  label { display: block; margin: .75rem 0 .25rem; font-weight: 600; }
+  input { font: inherit; padding: .5rem; width: 100%; box-sizing: border-box; }
+  #scan { font-size: 1.4rem; border: 3px solid #147b61; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  th, td { border-bottom: 1px solid #ccc; padding: .35rem .5rem; text-align: left; }
+  .bad { color: #b00020; font-weight: 600; }
+  #summary { margin-top: 1rem; font-weight: 600; }
+  button { font: inherit; padding: .4rem .8rem; margin: .75rem .5rem 0 0; }
+</style>
+</head>
+<body>
+<h1>Scanner test / Jaribio la skana</h1>
+<p>Works offline: open this file in the counter browser. The scanner must be in keyboard (HID) mode with Enter as suffix.</p>
+
+<label for="scanner">Scanner model</label>
+<input id="scanner" placeholder="e.g. Brand Model, firmware">
+<label for="expected">Expected code (optional: the barcode you are scanning)</label>
+<input id="expected" placeholder="leave empty to accept any code">
+<label for="scan">Scan here / Skani hapa</label>
+<input id="scan" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>
+
+<div id="summary">No scans yet.</div>
+<table>
+  <thead><tr><th>#</th><th>Code read</th><th>Chars</th><th>First key → Enter (ms)</th><th>Match</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<button id="copy">Copy results</button><button id="clear">Clear</button>
+
+<script>
+  const scan = document.getElementById('scan')
+  const expected = document.getElementById('expected')
+  const rows = document.getElementById('rows')
+  const summary = document.getElementById('summary')
+  const results = []
+  let firstKeyAt = null
+
+  scan.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      const code = scan.value
+      if (code === '') return
+      const ms = firstKeyAt === null ? 0 : Math.round(performance.now() - firstKeyAt)
+      const want = expected.value.trim()
+      const match = want === '' ? null : code === want
+      results.push({ code, chars: code.length, ms, match })
+      render()
+      scan.value = ''
+      firstKeyAt = null
+      return
+    }
+    if (firstKeyAt === null && e.key.length === 1) firstKeyAt = performance.now()
+  })
+
+  function render() {
+    const r = results[results.length - 1]
+    const tr = document.createElement('tr')
+    const matchText = r.match === null ? '-' : r.match ? 'yes' : 'NO'
+    for (const v of [results.length, r.code, r.chars, r.ms, matchText]) {
+      const td = document.createElement('td')
+      td.textContent = String(v)
+      tr.appendChild(td)
+    }
+    if (r.match === false) tr.className = 'bad'
+    rows.prepend(tr)
+    const times = results.map((x) => x.ms).sort((a, b) => a - b)
+    const mismatches = results.filter((x) => x.match === false).length
+    summary.textContent = `${results.length} scans · median ${times[Math.floor(times.length / 2)]} ms · worst ${times[times.length - 1]} ms · mismatches ${mismatches}`
+  }
+
+  document.getElementById('copy').addEventListener('click', async () => {
+    const head = `Scanner: ${document.getElementById('scanner').value || '(not given)'}\nDevice: ${navigator.userAgent}\n${summary.textContent}\n`
+    const body = results.map((r, i) => `${i + 1}\t${r.code}\t${r.chars}\t${r.ms}\t${r.match === null ? '-' : r.match ? 'yes' : 'NO'}`).join('\n')
+    try { await navigator.clipboard.writeText(head + body); summary.textContent += ' · copied' }
+    catch { prompt('Copy these results:', head + body) }
+  })
+  document.getElementById('clear').addEventListener('click', () => {
+    results.length = 0; rows.textContent = ''; summary.textContent = 'No scans yet.'; scan.focus()
+  })
+</script>
+</body>
+</html>
