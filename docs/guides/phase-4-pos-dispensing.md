@@ -49,14 +49,53 @@ a reason. Tests: AC-25 (typed mobile-money reference stays unverified), AC-26,
 AC-27 (refund audited).
 ```
 
-## Step 4.4 — Split tender and mobile money claims
+## Step 4.4 — Split tender and Snippe mobile money
+
+Payment provider: **Snippe** (decided in Phase 0; see its ADR). Docs: https://docs.snippe.sh/docs/2026-01-25. Before starting, create two API keys in the Snippe dashboard (development and production) with only `collection:create` and `collection:read` scopes, and copy the webhook signing secret (`whsec_...`). Put them in `.env`; never in code.
 
 ```text
-Allow split tender (cash + one or more mobile money / card) in one sale. Non-cash
-tenders are "Unverified reference" until confirmed (manual verification screen for
-now; aggregator callbacks come in Release 2). Shift totals separate verified from
-unverified. Tests: AC-25.
+Implement split tender and Snippe mobile-money collection. Read docs/spec/08-pos-payments-fiscal.md
+§10.2, the Snippe ADR in docs/decisions, and the Snippe docs at
+https://docs.snippe.sh/docs/2026-01-25 (payments, webhooks, authentication, error handling).
+Plan first and wait for approval. Requirements:
+
+1. Split tender: cash plus one or more mobile-money tenders in one sale. Each non-cash
+   tender starts as "Unverified" and becomes "Verified" ONLY from a signature-verified
+   webhook or a status check. Shift totals keep verified and unverified separate.
+2. A PaymentProvider adapter interface in apps/api (initiate, getStatus, verifyWebhook),
+   with a Snippe implementation, so the provider can change later.
+3. Initiate: POST https://api.snippe.sh/v1/payments (payment_type "mobile", amount in whole
+   TZS, customer phone in +255 format, external_reference = our tender id, metadata with
+   sale and premises ids). Bearer auth from SNIPPE_API_KEY. Refuse mobile-money tenders
+   under TZS 500 at the counter. Idempotency-Key must be 30 chars or fewer: derive it
+   deterministically from the tender id (e.g. base32 of a hash) and test that a retry
+   reuses the same key.
+4. Calls go through the job queue, not directly from the request, with exponential
+   backoff on 429 (limit 60 req/min; respect X-Ratelimit-* headers).
+5. Webhook endpoint POST /v1/payments/webhooks/snippe: verify X-Webhook-Signature =
+   hex HMAC-SHA256 of "{X-Webhook-Timestamp}.{raw body}" with SNIPPE_WEBHOOK_SECRET,
+   constant-time compare, reject timestamps older than 5 minutes, verify against the
+   raw bytes (configure Fastify to keep the raw body for this route). Return 2xx fast,
+   process asynchronously, deduplicate by event id. Handle payment.completed,
+   payment.failed, payment.voided, payment.expired; ignore unknown events safely.
+   Store gross, fees and net from data.settlement for reconciliation.
+6. Status fallback: a job polls GET /v1/payments/{reference} for tenders still pending
+   after a few minutes; treat expired/failed as final; the cashier can retry with a
+   new payment (POST /v1/payments/{reference}/push only to re-send the USSD prompt).
+7. Counter UX: show "Waiting for customer to confirm on phone", then Verified/Failed;
+   the cashier can switch the tender to cash. Never mark a sale paid on a typed reference.
+8. Refunds: Snippe's API has no refund endpoint. Record refunds of mobile-money sales as
+   manager-approved cash or manual refunds with a reason, linked to the original tender.
+9. Never log the API key, webhook secret or full customer phone numbers.
+
+Tests first: AC-25 (typed reference stays unverified), valid signature accepted, tampered
+body / wrong secret / old timestamp rejected, duplicate webhook processed once, status
+poll completes a tender whose webhook was lost, idempotency key length <= 30 and stable,
+amount < 500 refused. Use recorded sample payloads from the docs; no live calls in CI.
+Run ledger-security-reviewer.
 ```
+
+**You check:** with the development key, pay TZS 500 from your own phone on each network you can (M-Pesa, Airtel Money, Mixx by Yas, Halotel). Confirm the tender turns Verified only after the webhook arrives, and that a declined prompt ends as Failed. Ask Snippe how to test without live money; their docs don't describe a sandbox.
 
 ## Step 4.5 — Shifts
 

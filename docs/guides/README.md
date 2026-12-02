@@ -10,10 +10,10 @@ You are the only developer and the only reviewer. Claude Code writes the code; y
 | [phase-1-foundation.md](phase-1-foundation.md) | Auth, repositories, premises, people, credentials, audit, back-office shell |
 | [phase-2-catalogue-ledger.md](phase-2-catalogue-ledger.md) | Products, packs, rule versions, prices, tax codes, batches, posting, counts |
 | [phase-3-procurement-transfers.md](phase-3-procurement-transfers.md) | Suppliers, POs, receiving, payables, transfers, labels, recalls, cold chain |
-| [phase-4-pos-dispensing.md](phase-4-pos-dispensing.md) | Counter sale, prescriptions, sales history, returns, split tender, shifts |
+| [phase-4-pos-dispensing.md](phase-4-pos-dispensing.md) | Counter sale, prescriptions, sales history, returns, split tender with Snippe mobile money, shifts |
 | [phase-5-offline-sync.md](phase-5-offline-sync.md) | Terminal cache, sync loop, Sync Centre, server replay, offline login, Playwright |
 | [phase-6-hardening.md](phase-6-hardening.md) | Security, backup/restore, load test, migration dry run, pilot readiness |
-| [release-2.md](release-2.md) | Wholesale, payments, TRA VFD, accounting export, dashboards |
+| [release-2.md](release-2.md) | Wholesale, payment reconciliation, TRA VFD, accounting export, dashboards |
 
 ## How the phase guides work
 

@@ -13,14 +13,18 @@ after confirmation. Never invent a fiscal number. Tests: AC-26 and supplier sand
 contract tests. Run compliance-reviewer.
 ```
 
-## Step R2.2 — Payment aggregator
+## Step R2.2 — Payment settlement reconciliation
+
+Snippe collection is built in Phase 4 (Step 4.4). Release 2 adds the finance side.
 
 ```text
-Integrate our chosen payment aggregator behind an adapter: initiate push payment,
-signed callback handling (verify signatures, idempotent), status polling fallback,
-settlement reconciliation report. A tender becomes Verified only from a verified
-callback or settlement. Tests: AC-25, replayed callback, forged signature refused.
-Run ledger-security-reviewer.
+Build payment reconciliation for Snippe: a daily job that lists payments
+(GET /v1/payments, paginated) and the balance (GET /v1/payments/balance), matches them to
+our tenders by reference and external_reference, and reports gross, fees and net per
+premises and day. Flag mismatches: paid at Snippe but unverified here, verified here but
+missing at Snippe, amount differences. Mismatches go to a review queue; nothing is changed
+automatically. Feed fees into the accounting journal export. Tests: each mismatch type,
+re-running the job is idempotent. Run ledger-security-reviewer.
 ```
 
 ## Step R2.3 — Wholesale
