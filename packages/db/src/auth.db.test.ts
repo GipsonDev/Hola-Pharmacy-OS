@@ -272,3 +272,63 @@ describe('Owner break-glass (decided 2 Dec 2026)', () => {
     await expect(api`delete from auth.break_glass_log`).rejects.toThrow(/permission denied/)
   })
 })
+
+describe('fourth review of Step 1.2', () => {
+  it('the API role cannot change an organization\'s login code, but can rename its own organization', async () => {
+    await owner`update organizations set login_code = ${'a' + randomUUID().slice(0, 8).replace(/-/g, '')} where id = ${ids.org_a!} and login_code is null`
+    await expect(withTenant(api, ids.org_a!, (tx) => tx`update organizations set login_code = 'stolen' where id = ${ids.org_a!}`)).rejects.toThrow(/permission denied/)
+    const renamed = await withTenant(api, ids.org_a!, (tx) => tx`update organizations set name = name || '' where id = ${ids.org_a!} returning id`)
+    expect(renamed).toHaveLength(1)
+  })
+
+  it('a login code never changes once set, even for the owner role', async () => {
+    const [o] = await owner`insert into organizations (name) values ('Login code org') returning id`
+    const code = 'lc' + randomUUID().replace(/-/g, '').slice(0, 8)
+    await owner`update organizations set login_code = ${code} where id = ${o!.id}` // first set: allowed
+    await expect(owner`update organizations set login_code = ${code + 'x'} where id = ${o!.id}`).rejects.toThrow(/cannot change once set/)
+    await expect(owner`update organizations set login_code = null where id = ${o!.id}`).rejects.toThrow(/cannot change once set/)
+  })
+
+  it('AC-01: a reversal of another organization\'s movement is refused', async () => {
+    const stock = async (org: string) => {
+      const [le] = await owner`insert into legal_entities (organization_id, legal_name) values (${org}, 'LE') returning id`
+      const [p] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category)
+        values (${org}, ${le!.id}, ${'R' + randomUUID().slice(0, 6)}, 'R', 'Retail Pharmacy') returning id`
+      const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${org}, ${p!.id}, 'Main', 'Store') returning id`
+      const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${org}, 'Demo', 'tablet') returning id`
+      const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry, unit_cost_tzs)
+        values (${org}, ${prod!.id}, ${'R' + randomUUID().slice(0, 6)}, '2028-06-30', 100) returning id`
+      return { location: loc!.id as string, batch: batch!.id as string }
+    }
+    const a = await stock(ids.org_a!)
+    const b = await stock(ids.org_b!)
+    const kb = randomUUID()
+    const [mvB] = await owner`
+      insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
+        source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
+      values (${ids.org_b!}, 'purchase_receipt', ${b.location}, ${b.batch}, 4, 'test', 'test', ${kb}, ${ids.user_b!}, ${kb}, now())
+      returning id`
+    const ka = randomUUID()
+    await expect(
+      withTenant(api, ids.org_a!, (tx) => tx`
+        insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
+          source_document_type, source_document_id, actor_user_id, idempotency_key, reverses_movement_id, occurred_at)
+        values (${ids.org_a!}, 'reversal', ${a.location}, ${a.batch}, -4, 'test', 'test', ${ka}, ${ids.user_a!}, ${ka}, ${mvB!.id}, now())`),
+    ).rejects.toThrow(/another organization/)
+  })
+
+  it('break-glass refuses a suspended Owner and clears the Owner\'s TOTP lock', async () => {
+    const login = `u-${ids.auth_b}@staff.hola.invalid`
+    await owner`update users set status = 'Suspended' where id = ${ids.user_b!}`
+    try {
+      await expect(breakGlassUnlockOwner(owner, { login, reason: 'Owner locked out, identity confirmed', operator: 'test' })).rejects.toThrow(/suspended/)
+    } finally {
+      await owner`update users set status = 'Active' where id = ${ids.user_b!}`
+    }
+    await owner`insert into auth.two_factor (id, secret, backup_codes, user_id, failed_verification_count, locked_until)
+      values (${randomUUID()}, 'x', 'x', ${ids.auth_b!}, 10, now() + interval '15 minutes')`
+    await breakGlassUnlockOwner(owner, { login, reason: 'Owner locked out of TOTP, identity confirmed', operator: 'test' })
+    const [tf] = await owner`select failed_verification_count, locked_until from auth.two_factor where user_id = ${ids.auth_b!}`
+    expect(tf).toEqual({ failed_verification_count: 0, locked_until: null })
+  })
+})

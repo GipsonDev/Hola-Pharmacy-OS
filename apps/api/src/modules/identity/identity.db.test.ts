@@ -567,3 +567,22 @@ describe('decisions of 2 Dec 2026 and third review', () => {
     expect((await call('POST', '/v1/auth/change-password', { jar: j2, body: { currentPassword: 'another long password 1', newPassword: PW } })).statusCode).toBe(200)
   })
 })
+
+describe('fourth review of Step 1.2', () => {
+  it('two logins created for the same staff number at the same moment: one wins, the other gets a 409', async () => {
+    const identity = app.identity!
+    const deps = { auth: identity.auth, repo: identity.repo, audit: identity.audit, breachedPasswordCheck: false }
+    const users = await Promise.all(
+      [1, 2].map(async (i) => (await owner`insert into users (organization_id, full_name) values (${ids.org_a!}, ${'Race ' + i}) returning id`)[0]!.id as string),
+    )
+    const results = await Promise.allSettled(
+      users.map((userId) => createStaffLogin(deps, { organizationId: ids.org_a!, userId, staffNumber: `race-${run}`, name: 'Race', password: PW })),
+    )
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const lost = results.find((r) => r.status === 'rejected') as PromiseRejectedResult
+    expect(lost.reason).toMatchObject({ status: 409 })
+    expect(['staff_number_taken', 'login_taken']).toContain(lost.reason.code)
+    const [n] = await owner`select count(*)::int as n from auth."user" where username = ${`a${run}.race-${run}`}`
+    expect(n!.n).toBe(1) // no orphan identity
+  })
+})

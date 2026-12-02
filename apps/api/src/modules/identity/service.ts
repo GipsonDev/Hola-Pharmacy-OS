@@ -19,6 +19,13 @@ export class IdentityError extends Error {
 
 type Deps = { auth: Auth; repo: IdentityRepository; audit: AuthAudit; breachedPasswordCheck: boolean }
 
+/** Postgres unique_violation (23505), however deep the adapter wrapped it. */
+function isUniqueViolation(e: unknown): boolean {
+  for (let cur: unknown = e, depth = 0; cur && depth < 5; cur = (cur as { cause?: unknown }).cause, depth++)
+    if ((cur as { code?: unknown }).code === '23505') return true
+  return false
+}
+
 /**
  * Creates a login identity for an existing user of the organization and links it.
  * The only way logins are created (public sign-up is disabled). Callers (Step 1.5) must
@@ -45,7 +52,14 @@ export async function createStaffLogin(
     throw new IdentityError(409, 'staff_number_taken', 'This staff number is already used in your organization')
   // Staff without email get a placeholder that is never mailed (ADR 0004 §1, answer 4).
   const email = (input.email ?? `staff-${login}@staff.hola.invalid`).toLowerCase()
-  const user = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true, username: login, displayUsername: input.staffNumber } as never, { method: 'admin' })
+  let user: { id: string }
+  try {
+    user = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true, username: login, displayUsername: input.staffNumber } as never, { method: 'admin' })
+  } catch (e) {
+    // Lost a race for the same staff number, or the email is already in use: a conflict, not a crash.
+    if (isUniqueViolation(e)) throw new IdentityError(409, 'login_taken', 'This staff number or email is already used')
+    throw e
+  }
   try {
     await ctx.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: await ctx.password.hash(input.password) })
     if (!(await deps.repo.linkAuthUser(input.organizationId, input.userId, user.id))) throw new IdentityError(409, 'already_linked', 'User already has a login')

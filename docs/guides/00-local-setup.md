@@ -83,7 +83,7 @@ pnpm db:roles   # reads DATABASE_URL (owner) and API_DATABASE_URL (API login) fr
 
 Then fill the sign-in settings in `.env` (see `.env.example`): `BETTER_AUTH_SECRET` (at least 32 random characters, never committed), `BETTER_AUTH_URL` and `AUTH_TRUSTED_ORIGINS`. The API refuses to start without `API_DATABASE_URL` and `BETTER_AUTH_SECRET`.
 
-Before creating staff logins, give the organization a login code (2–12 lowercase letters or digits, e.g. `hola`): logins are `<login code>.<staff number>`, so staff numbers only need to be unique within the organization.
+Before creating staff logins, give the organization a login code (2–12 lowercase letters or digits, e.g. `hola`): logins are `<login code>.<staff number>`, so staff numbers only need to be unique within the organization. Setting it is a database-owner step (the API cannot change it), and it can never change afterwards, so choose it carefully: `update organizations set login_code = 'hola' where id = '<organization id>';` run as the owner.
 
 **Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):
 

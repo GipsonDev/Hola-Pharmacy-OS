@@ -40,8 +40,10 @@ grant select, insert on inventory_movements, audit_events to hola_app;
 grant select, insert, update on offline_sync_events to hola_app;
 -- Balances change only through movements (the trigger below), never directly.
 grant select on stock_balances, stock_balance_drift, negative_stock_exceptions to hola_app;
--- Organizations: read and rename your own (row-level security below); creating one is a platform task.
-grant select, update on organizations to hola_app;
+-- Organizations: read and rename your own (row-level security below). Creating one, and setting
+-- its login code (which every staff login depends on), is a database-owner task.
+grant select on organizations to hola_app;
+grant update (name) on organizations to hola_app;
 grant usage, select on all sequences in schema public to hola_app;
 alter default privileges in schema public grant select, insert on tables to hola_app;
 alter default privileges in schema public grant usage, select on sequences to hola_app;
@@ -203,6 +205,23 @@ alter table users add column auth_user_id uuid unique references auth."user"(id)
 -- Staff numbers are unique per organization (ADR 0004): the stored login is
 -- "<login_code>.<staff number>", e.g. "hola.mlg-0042", so two organizations can use the same number.
 alter table organizations add column login_code text unique check (login_code ~ '^[a-z0-9]{2,12}$');
+
+-- Once set, a login code never changes: every staff login of the organization contains it, and a
+-- freed code could be claimed by another organization. Applies to every role, the owner included.
+create function forbid_login_code_change() returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  if old.login_code is not null and new.login_code is distinct from old.login_code then
+    raise exception 'An organization''s login code cannot change once set (staff logins depend on it)'
+      using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger organizations_login_code_immutable
+  before update of login_code on organizations
+  for each row execute function forbid_login_code_change();
 
 -- ---------------------------------------------------------------- login context
 -- Returns only what the API needs to pick the tenant: no names, no roles, no other rows.
