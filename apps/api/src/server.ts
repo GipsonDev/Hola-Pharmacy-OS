@@ -19,7 +19,11 @@ const production = process.env.NODE_ENV === 'production'
 // The API connects as its own login role (pnpm db:roles), never as the migration owner.
 const { client } = createDb(required('API_DATABASE_URL'), { max: 10 })
 
+const trustProxy = Number(process.env.TRUST_PROXY ?? 0)
+if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROXY must be the number of reverse proxies in front of the API (0 if none)')
+
 const app = buildApp({
+  trustProxy,
   // TODO(phase-1 Step 1.3 / PR C): Postgres sync store, and authenticate with the terminal token.
   sync: { store: inMemorySyncStore(), authenticate: async () => null },
   identity: {

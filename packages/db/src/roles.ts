@@ -6,10 +6,23 @@
  * Run per environment after migrations: `pnpm db:roles`. Reads the owner connection from
  * DATABASE_URL and the API's user name and password from API_DATABASE_URL.
  */
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import postgres from 'postgres'
 
 const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/
+const SCRAM_ITERATIONS = 4096
+
+/**
+ * The SCRAM-SHA-256 verifier Postgres stores for a password (RFC 5802/7677). Sending this
+ * instead of the password keeps the plaintext out of the server's statement log.
+ */
+export function scramSha256Verifier(password: string, salt = randomBytes(16)): string {
+  const salted = pbkdf2Sync(password.normalize('NFKC'), salt, SCRAM_ITERATIONS, 32, 'sha256')
+  const storedKey = createHash('sha256').update(createHmac('sha256', salted).update('Client Key').digest()).digest()
+  const serverKey = createHmac('sha256', salted).update('Server Key').digest()
+  return `SCRAM-SHA-256$${SCRAM_ITERATIONS}:${salt.toString('base64')}$${storedKey.toString('base64')}:${serverKey.toString('base64')}`
+}
 
 export async function ensureApiLoginRole(owner: postgres.Sql, apiDatabaseUrl: string): Promise<string> {
   const url = new URL(apiDatabaseUrl)
@@ -18,9 +31,21 @@ export async function ensureApiLoginRole(owner: postgres.Sql, apiDatabaseUrl: st
   if (!ROLE_NAME.test(role)) throw new Error(`API role name must match ${ROLE_NAME}`)
   if (password.length < 12) throw new Error('API role password must be at least 12 characters')
 
-  const [exists] = await owner`select 1 from pg_roles where rolname = ${role}`
+  // Guards: a misconfigured API_DATABASE_URL must never demote or take over the owner.
+  const [me] = await owner`select current_user as name`
+  if (role === me!.name) throw new Error(`API_DATABASE_URL names the migration owner (${role}); use a separate role`)
+  const [existing] = await owner`
+    select r.rolsuper, r.rolbypassrls,
+      exists (select 1 from pg_class c where c.relowner = r.oid)
+      or exists (select 1 from pg_proc p where p.proowner = r.oid)
+      or exists (select 1 from pg_namespace n where n.nspowner = r.oid) as owns_objects
+    from pg_roles r where r.rolname = ${role}`
+  if (existing?.rolsuper || existing?.rolbypassrls) throw new Error(`Role ${role} is superuser or BYPASSRLS; refusing to reuse it for the API`)
+  if (existing?.owns_objects) throw new Error(`Role ${role} owns database objects; the API role must own nothing`)
+
+  const verifier = scramSha256Verifier(password)
   const [{ ddl }] = (await owner`
-    select format(${exists ? 'alter role %I with login password %L nosuperuser nobypassrls' : 'create role %I with login password %L nosuperuser nobypassrls'}, ${role}::text, ${password}::text) as ddl
+    select format(${existing ? 'alter role %I with login password %L nosuperuser nobypassrls' : 'create role %I with login password %L nosuperuser nobypassrls'}, ${role}::text, ${verifier}::text) as ddl
   `) as unknown as [{ ddl: string }]
   await owner.unsafe(ddl)
   const [{ grant }] = (await owner`select format('grant hola_app to %I', ${role}::text) as grant`) as unknown as [{ grant: string }]

@@ -65,7 +65,7 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 | Who is locked | How it is unlocked | Logged as |
 | --- | --- | --- |
 | Anyone | Automatically after 15 minutes | — |
-| An Owner | **MFA recovery** only: `POST /v1/auth-recovery/owner-unlock` with their staff number or email and a current TOTP code or an unused backup code (used once). It clears the password lockout; it does not sign them in. Every refusal looks the same, failures count towards the two-factor lockout, and the route is limited to 5 attempts per minute per address. Nobody else can unlock an Owner. | `auth.unlock.mfa_recovery`, failures `auth.unlock.mfa_recovery_failure` |
+| An Owner | **MFA recovery** only: `POST /v1/auth-recovery/owner-unlock` with their staff number or email and a current TOTP code or an unused backup code (used once). It clears the password lockout; it does not sign them in. Every refusal looks the same and takes the same minimum time. Attempts count on a recovery counter of their own (5 failures lock recovery for 1 hour), never on Better Auth's two-factor lock, so attacking recovery cannot stop the Owner signing in normally with password + TOTP. The route is also limited to 5 attempts per minute per address. Nobody else can unlock an Owner. | `auth.unlock.mfa_recovery`, failures `auth.unlock.mfa_recovery_failure` |
 | Any other user | An **Owner**, or a **General Manager** for staff whose every premises is one of theirs and who hold no manager role (`canUnlockUser` in `packages/rules`), with a reason: `POST /v1/identity/users/:userId/unlock`. Nobody unlocks themselves this way. | `auth.unlock` with actor, target, organization and reason |
 
 ### Changes in Step 1.2 (approved 2 Dec 2026, or found by the spike)
@@ -78,6 +78,23 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 - With MFA on, the password step creates no session; our hooks record it as `auth.sign_in.mfa_pending`, not as a sign-in, and decide that from the user's MFA flag because the two-factor plugin sets its response after our hook runs.
 - `app_login_context()` is the only lookup before a tenant is known: `SECURITY DEFINER`, `search_path = pg_catalog, public, auth`, executable by `hola_app` only. Its owner must bypass row-level security; migration 0002 refuses to run otherwise.
 - Pinned versions: `better-auth`, `@better-auth/core`, `@better-auth/drizzle-adapter` 1.7.29; `@better-auth/utils` 0.5.1 (it has no 1.7.29 release).
+
+### Hardening from the security review of Step 1.2
+
+- **Only the Better Auth endpoints we use exist** (sign-in, sign-out, get-session, change-password, two-factor enable / verify / backup codes); everything else, including sign-up, username availability, profile and username changes and MFA disable, answers 404. Usernames (staff numbers) are immutable.
+- **"Trust this device" is refused**, so MFA is asked at every sign-in.
+- **`/v1/auth/*` applies the same session policy as our routes**: suspended users and sessions past 12 hours are stopped there too.
+- **Lockout is race-free**: each attempt is counted before the password is checked, in one statement; a locked account is refused, and the refusal costs the same as checking a wrong password.
+- **Rate limits use the real client address.** The API sets the address Better Auth sees from the connection, never from a client header; behind a reverse proxy set `TRUST_PROXY` to the exact number of proxies.
+- **Backup codes are spent with a compare-and-swap**, so one code cannot be used twice at the same moment.
+- **The API role's grants are table by table**: no UPDATE or DELETE on `inventory_movements` and `audit_events`, no direct writes to `stock_balances` (the movement trigger now runs as its owner, with a fixed `search_path`), and future tables get SELECT and INSERT only unless their migration says otherwise. `organizations` now has row-level security.
+- **`pnpm db:roles` refuses** the migration owner, superusers, BYPASSRLS roles and roles that own objects, and sends the password as a SCRAM verifier so it never appears in database logs.
+
+### Open (needs a decision)
+
+- **Staff numbers and emails are unique across all organizations** (`auth.user`). Creating a login can reveal that another organization already uses a staff number, and two pharmacies cannot both use `0001`. Options: prefix staff numbers per organization (for example the organization's short code), or accept it for Release 1, which has one organization.
+- **Break-glass**: if someone keeps locking an Owner's password and recovery, the Owner waits out the locks (15 minutes / 1 hour). A documented database procedure to clear an Owner's locks, run by the database owner with a logged reason, is not written yet.
+- **A General Manager can unlock a Superintendent / PIC** at their premises (as the unlock rule above says). Confirm, or restrict PIC unlocks to the Owner.
 
 ### 2. Terminals: enrolment and device identity (ours)
 

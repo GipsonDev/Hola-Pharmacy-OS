@@ -2,7 +2,7 @@
  * Better Auth for people (ADR 0004 §1). Terminals and offline grants are ours (PR C, Phase 5).
  */
 import { betterAuth } from 'better-auth'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { username } from 'better-auth/plugins/username'
 import { twoFactor } from 'better-auth/plugins/two-factor'
@@ -11,7 +11,7 @@ import { hash, verify } from '@node-rs/argon2'
 import { authSchema, type Db } from '@hola/db'
 import { uuidv7 } from '@hola/domain'
 import type { AuthAudit } from './audit.ts'
-import type { IdentityRepository } from './repository.ts'
+import { LOCKOUT_THRESHOLD, type IdentityRepository } from './repository.ts'
 
 export type AuthConfig = {
   /** At least 32 characters; from BETTER_AUTH_SECRET, never committed. */
@@ -33,6 +33,25 @@ export const USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{2,29}$/i
 
 const SIGN_IN_PATHS = new Set(['/sign-in/username', '/sign-in/email'])
 const MFA_VERIFY_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify-backup-code'])
+/**
+ * The only Better Auth endpoints we expose. Everything else (sign-up, username availability,
+ * profile and username changes, MFA disable, session listing, password reset by email…)
+ * answers 404 (ADR 0004, review of Step 1.2).
+ */
+const ALLOWED_PATHS = new Set([
+  ...SIGN_IN_PATHS,
+  ...MFA_VERIFY_PATHS,
+  '/sign-out',
+  '/get-session',
+  '/change-password',
+  '/two-factor/enable',
+  '/two-factor/get-totp-uri',
+  '/two-factor/generate-backup-codes',
+  '/ok',
+  '/error',
+])
+/** Paths that carry no session, or must work whatever the session state is. */
+const NO_SESSION_POLICY = new Set([...SIGN_IN_PATHS, '/sign-out', '/ok', '/error'])
 
 /** The exact error Better Auth gives for a wrong password, so a refusal reveals nothing more. */
 const genericSignInError = (path: string) =>
@@ -52,6 +71,13 @@ const isApiError = (value: unknown): value is APIError => value instanceof Error
 export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRepository; audit: AuthAudit }) {
   if (config.secret.length < 32) throw new Error('BETTER_AUTH_SECRET must be at least 32 characters')
   const { repo, audit } = deps
+  const argon2id = (password: string) => hash(password, { algorithm: 2 /* Argon2id */ })
+  // Refusing a locked or suspended account must cost as much as checking a wrong password.
+  const dummyHash = argon2id('dummy password that matches nothing')
+  const burnPasswordCheck = async (body: unknown) => {
+    const password = (body as { password?: unknown } | undefined)?.password
+    await verify(await dummyHash, typeof password === 'string' ? password : 'x').catch(() => false)
+  }
 
   return betterAuth({
     appName: 'Hola Pharmacy OS',
@@ -67,7 +93,7 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
       disableSignUp: true,
       minPasswordLength: MIN_PASSWORD_LENGTH,
       password: {
-        hash: (password) => hash(password, { algorithm: 2 /* Argon2id */ }),
+        hash: argon2id,
         verify: ({ hash: stored, password }) => verify(stored, password),
       },
     },
@@ -81,6 +107,8 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
       cookiePrefix: 'hola',
       database: { generateId: () => uuidv7() },
       defaultCookieAttributes: { httpOnly: true, secure: true, sameSite: 'strict' },
+      // The Fastify route sets x-forwarded-for from the connection (routes.ts); never from the client.
+      ipAddress: { ipAddressHeaders: ['x-forwarded-for'] },
     },
     databaseHooks: {
       session: {
@@ -93,36 +121,59 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (!SIGN_IN_PATHS.has(ctx.path)) return
-        const target = await repo.findAuthUser(signInIdentifier(ctx.path, ctx.body))
-        if (!target) return // unknown user: Better Auth answers with the same generic error
-        if (await repo.isLocked(target.id)) {
-          audit.record({ action: 'auth.sign_in.refused_locked', authUserId: target.id })
-          throw genericSignInError(ctx.path)
+        if (!ALLOWED_PATHS.has(ctx.path)) throw APIError.from('NOT_FOUND', { code: 'NOT_FOUND', message: 'Not found' })
+
+        // "Trust this device" would let a browser skip TOTP for 30 days (R1): never.
+        if (MFA_VERIFY_PATHS.has(ctx.path) && (ctx.body as { trustDevice?: unknown } | undefined)?.trustDevice)
+          throw APIError.from('BAD_REQUEST', { code: 'TRUST_DEVICE_NOT_ALLOWED', message: 'Trusted devices are not allowed' })
+
+        if (SIGN_IN_PATHS.has(ctx.path)) {
+          const target = await repo.findAuthUser(signInIdentifier(ctx.path, ctx.body))
+          if (!target) return // unknown user: Better Auth answers with the same generic error, after a dummy hash
+          const login = await repo.loginContext(target.id)
+          if (!login || login.status !== 'Active') {
+            await burnPasswordCheck(ctx.body)
+            audit.record({ action: 'auth.sign_in.refused_inactive', authUserId: target.id, userId: login?.userId, organizationId: login?.organizationId })
+            throw genericSignInError(ctx.path)
+          }
+          // Count the attempt before the password is checked, so parallel guesses cannot race the lockout.
+          if ((await repo.reserveAttempt(target.id)) === null) {
+            await burnPasswordCheck(ctx.body)
+            audit.record({ action: 'auth.sign_in.refused_locked', authUserId: target.id })
+            throw genericSignInError(ctx.path)
+          }
+          return
         }
-        const login = await repo.loginContext(target.id)
-        if (!login || login.status !== 'Active') {
-          audit.record({ action: 'auth.sign_in.refused_inactive', authUserId: target.id, userId: login?.userId, organizationId: login?.organizationId })
-          throw genericSignInError(ctx.path)
+
+        // Same session policy as the caller hook: suspended users and sessions past 12 hours stop here too.
+        if (NO_SESSION_POLICY.has(ctx.path)) return
+        const current = await getSessionFromCtx(ctx)
+        if (!current) return
+        const tooOld = Date.now() - new Date(current.session.createdAt).getTime() > SESSION_MAX_HOURS * 3_600_000
+        const login = tooOld ? null : await repo.loginContext(current.user.id)
+        if (tooOld || !login || login.status !== 'Active') {
+          if (tooOld) await repo.deleteSession(current.session.id)
+          else await repo.deleteAllSessions(current.user.id)
+          audit.record({ action: tooOld ? 'auth.session.expired_absolute' : 'auth.session.revoked_inactive', authUserId: current.user.id })
+          throw APIError.from('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in required' })
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
         const returned = ctx.context.returned
         if (SIGN_IN_PATHS.has(ctx.path)) {
           const target = await repo.findAuthUser(signInIdentifier(ctx.path, ctx.body))
+          if (!target) return
           if (isApiError(returned)) {
-            if (!target || returned.status !== 'UNAUTHORIZED') return
-            const lockedNow = await repo.recordFailure(target.id)
+            if (returned.status !== 'UNAUTHORIZED') return
             audit.record({ action: 'auth.sign_in.failure', authUserId: target.id })
-            if (lockedNow) audit.record({ action: 'auth.lockout', authUserId: target.id })
+            const state = await repo.failureState(target.id)
+            if (state && state.locked && state.count === LOCKOUT_THRESHOLD) audit.record({ action: 'auth.lockout', authUserId: target.id })
             return
           }
-          if (!target) return
           await repo.clearFailures(target.id) // the password was right
-          // With MFA on, Better Auth's two-factor plugin always withholds the session and asks for
-          // the second factor. Its response is set after this hook runs, so decide on the flag.
-          const mfaPending = target.twoFactorEnabled
-          audit.record({ action: mfaPending ? 'auth.sign_in.mfa_pending' : 'auth.sign_in.success', authUserId: target.id })
+          // MFA users always get the second-factor step (trust-device is refused above), so the flag
+          // is reliable; the two-factor plugin sets its response after this hook runs.
+          audit.record({ action: target.twoFactorEnabled ? 'auth.sign_in.mfa_pending' : 'auth.sign_in.success', authUserId: target.id })
           return
         }
         if (MFA_VERIFY_PATHS.has(ctx.path)) {
@@ -133,7 +184,7 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
       }),
     },
     plugins: [
-      username({ minUsernameLength: 3, maxUsernameLength: 30, usernameValidator: (u) => USERNAME_PATTERN.test(u) }),
+      username({ minUsernameLength: 3, maxUsernameLength: 30, usernameValidator: (u) => USERNAME_PATTERN.test(u), immutableUsername: true }),
       twoFactor({ issuer: 'Hola Pharmacy OS' }),
       ...(config.breachedPasswordCheck ? [haveIBeenPwned()] : []),
     ],

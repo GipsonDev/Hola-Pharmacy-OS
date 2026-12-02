@@ -8,8 +8,9 @@ import type { StaffAccess } from '@hola/rules'
 
 export const LOCKOUT_THRESHOLD = 5
 export const LOCKOUT_MINUTES = 15
-/** Better Auth's own two-factor lockout (verify-two-factor defaults): 10 failures, 15 minutes. */
-export const MFA_LOCKOUT_THRESHOLD = 10
+/** Owner MFA recovery: its own counter (not Better Auth's two-factor lock), 5 failures lock it for 1 hour. */
+export const RECOVERY_THRESHOLD = 5
+export const RECOVERY_LOCK_MINUTES = 60
 
 export type LoginContext = { userId: string; organizationId: string; status: 'Active' | 'Suspended' }
 
@@ -44,27 +45,29 @@ export function identityRepository(sql: Sql) {
       return { userId, assignments: rows.map((r) => ({ role: r.role as AppRole, premisesId: (r.premises_id as string | null) ?? null })) }
     },
 
-    async isLocked(authUserId: string): Promise<boolean> {
-      const [row] = await sql`select 1 from auth.login_failure where user_id = ${authUserId} and locked_until > now()`
-      return !!row
+    /**
+     * Counts a password attempt BEFORE the password is checked, in one atomic statement, so
+     * parallel guesses cannot race past the lockout. Returns the attempt number, or null if
+     * the account is locked (nothing counted). The 5th attempt sets the lock; a successful
+     * sign-in clears the row (clearFailures).
+     */
+    async reserveAttempt(authUserId: string): Promise<number | null> {
+      const rows = await sql`
+        insert into auth.login_failure as f (user_id, failed_count, locked_until, last_failed_at)
+        values (${authUserId}, 1, null, now())
+        on conflict (user_id) do update set
+          failed_count = case when f.locked_until is not null then 1 else f.failed_count + 1 end,
+          locked_until = case when (case when f.locked_until is not null then 1 else f.failed_count + 1 end) >= ${LOCKOUT_THRESHOLD}
+                              then now() + make_interval(mins => ${LOCKOUT_MINUTES}) else null end,
+          last_failed_at = now()
+        where f.locked_until is null or f.locked_until <= now()
+        returning failed_count`
+      return rows.length === 0 ? null : (rows[0]!.failed_count as number)
     },
 
-    /** Counts one failed password; returns true when this failure locks the account. Atomic under concurrency. */
-    async recordFailure(authUserId: string): Promise<boolean> {
-      const [row] = await sql`
-        insert into auth.login_failure as f (user_id, failed_count, last_failed_at)
-        values (${authUserId}, 1, now())
-        on conflict (user_id) do update set
-          failed_count = case when f.locked_until is not null and f.locked_until <= now() then 1 else f.failed_count + 1 end,
-          locked_until = case when f.locked_until is not null and f.locked_until <= now() then null else f.locked_until end,
-          last_failed_at = now()
-        returning failed_count`
-      if ((row!.failed_count as number) < LOCKOUT_THRESHOLD) return false
-      const locked = await sql`
-        update auth.login_failure set locked_until = now() + make_interval(mins => ${LOCKOUT_MINUTES})
-        where user_id = ${authUserId} and (locked_until is null or locked_until <= now())
-        returning 1`
-      return locked.length > 0
+    async failureState(authUserId: string): Promise<{ count: number; locked: boolean } | null> {
+      const [row] = await sql`select failed_count, coalesce(locked_until > now(), false) as locked from auth.login_failure where user_id = ${authUserId}`
+      return row ? { count: row.failed_count as number, locked: row.locked as boolean } : null
     },
 
     async clearFailures(authUserId: string): Promise<boolean> {
@@ -96,21 +99,36 @@ export function identityRepository(sql: Sql) {
         : null
     },
 
-    /** Mirrors Better Auth's two-factor lockout so MFA recovery can't be used to guess codes. */
-    async recordMfaFailure(twoFactorId: string): Promise<void> {
-      await sql`
-        update auth.two_factor set
-          failed_verification_count = coalesce(failed_verification_count, 0) + 1,
-          locked_until = case when coalesce(failed_verification_count, 0) + 1 >= ${MFA_LOCKOUT_THRESHOLD}
-                              then now() + make_interval(mins => ${LOCKOUT_MINUTES}) else locked_until end
-        where id = ${twoFactorId}`
+    /**
+     * Owner MFA recovery attempts, counted BEFORE the code is checked (like reserveAttempt),
+     * on a counter of their own so they never lock the Owner's normal TOTP sign-in.
+     * Returns false if recovery is locked for this account (nothing counted).
+     */
+    async reserveRecoveryAttempt(authUserId: string): Promise<boolean> {
+      const rows = await sql`
+        insert into auth.mfa_recovery_failure as f (user_id, failed_count, locked_until, last_failed_at)
+        values (${authUserId}, 1, null, now())
+        on conflict (user_id) do update set
+          failed_count = case when f.locked_until is not null then 1 else f.failed_count + 1 end,
+          locked_until = case when (case when f.locked_until is not null then 1 else f.failed_count + 1 end) >= ${RECOVERY_THRESHOLD}
+                              then now() + make_interval(mins => ${RECOVERY_LOCK_MINUTES}) else null end,
+          last_failed_at = now()
+        where f.locked_until is null or f.locked_until <= now()
+        returning 1`
+      return rows.length === 1
     },
 
-    async resetMfaFailures(twoFactorId: string, backupCodes?: string): Promise<void> {
-      await sql`
-        update auth.two_factor set failed_verification_count = 0, locked_until = null
-          ${backupCodes === undefined ? sql`` : sql`, backup_codes = ${backupCodes}`}
-        where id = ${twoFactorId}`
+    async clearRecoveryAttempts(authUserId: string): Promise<void> {
+      await sql`delete from auth.mfa_recovery_failure where user_id = ${authUserId}`
+    },
+
+    /** Spends a backup code only if nobody else changed the list meanwhile (compare-and-swap). */
+    async replaceBackupCodes(twoFactorId: string, expected: string, next: string): Promise<boolean> {
+      const rows = await sql`
+        update auth.two_factor set backup_codes = ${next}
+        where id = ${twoFactorId} and backup_codes = ${expected}
+        returning 1`
+      return rows.length === 1
     },
 
     /** Loads a user of the caller's organization (RLS) for an unlock decision. */

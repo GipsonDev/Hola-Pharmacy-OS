@@ -46,8 +46,9 @@ function absorb(jar: Jar, res: LightMyRequestResponse) {
 }
 const cookieHeader = (jar: Jar) => [...jar].map(([k, v]) => `${k}=${v}`).join('; ')
 
-const call = (method: 'GET' | 'POST', path: string, opts: { jar?: Jar; body?: object; origin?: string | null; ip?: string } = {}) =>
-  app
+type CallOpts = { jar?: Jar; body?: object; origin?: string | null; ip?: string; headers?: Record<string, string>; on?: ReturnType<typeof buildApp> }
+const call = (method: 'GET' | 'POST', path: string, opts: CallOpts = {}) =>
+  (opts.on ?? app)
     .inject({
       method,
       url: path,
@@ -55,6 +56,7 @@ const call = (method: 'GET' | 'POST', path: string, opts: { jar?: Jar; body?: ob
       headers: {
         ...(opts.origin === null ? {} : { origin: opts.origin ?? ORIGIN }),
         ...(opts.jar?.size ? { cookie: cookieHeader(opts.jar) } : {}),
+        ...opts.headers,
       },
       ...(opts.body ? { payload: opts.body } : {}),
     })
@@ -81,9 +83,12 @@ function totp(base32: string, at = Date.now()): string {
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 
-/** Test fixture only: removes a user's MFA so a test can enrol from scratch. */
+/** Test fixture only: removes a user's MFA and any lock counters so a test can start from scratch. */
 const resetMfa = async (username: string) => {
-  await owner`delete from auth.two_factor where user_id = (select id from auth."user" where username = ${username})`
+  const user = owner`(select id from auth."user" where username = ${username})`
+  await owner`delete from auth.two_factor where user_id = ${user}`
+  await owner`delete from auth.login_failure where user_id = ${user}`
+  await owner`delete from auth.mfa_recovery_failure where user_id = ${user}`
   await owner`update auth."user" set two_factor_enabled = false where username = ${username}`
 }
 
@@ -179,9 +184,13 @@ describe('database role', () => {
 })
 
 describe('sign-in (ADR 0004 §1)', () => {
-  it('public sign-up is disabled', async () => {
-    const res = await call('POST', '/v1/auth/sign-up/email', { body: { email: `x-${run}@example.com`, password: PW, name: 'X' } })
-    expect(res.statusCode).toBe(400)
+  it('only the Better Auth endpoints we use exist: sign-up, username lookup and profile edits are 404', async () => {
+    expect((await call('POST', '/v1/auth/sign-up/email', { body: { email: `x-${run}@example.com`, password: PW, name: 'X' } })).statusCode).toBe(404)
+    expect((await call('POST', '/v1/auth/is-username-available', { body: { username: uname('cash_a1') } })).statusCode).toBe(404)
+    const { jar } = await signIn(uname('cash_a1'))
+    expect((await call('POST', '/v1/auth/update-user', { jar, body: { username: `renamed-${run}` } })).statusCode).toBe(404)
+    expect((await call('POST', '/v1/auth/two-factor/disable', { jar, body: { password: PW } })).statusCode).toBe(404)
+    expect((await call('GET', '/v1/auth/get-session', { jar })).statusCode).toBe(200)
   })
 
   it('a staff number signs in and gets a strict, secure, httpOnly session cookie', async () => {
@@ -381,6 +390,110 @@ describe('sessions (ADR 0004 §1)', () => {
       expect(events.map((e) => e.action)).toContain('auth.sign_in.refused_inactive')
     } finally {
       await owner`update users set status = 'Active' where id = ${ids.user_cash_a2!}`
+    }
+  })
+})
+
+describe('review of Step 1.2: fixes', () => {
+  it('finding 3: "trust this device" is refused, so MFA can never be skipped', async () => {
+    const { secret } = await enrolMfa(uname('owner_a'))
+    const { jar } = await signIn(uname('owner_a'))
+    const res = await call('POST', '/v1/auth/two-factor/verify-totp', { jar, body: { code: totp(secret), trustDevice: true } })
+    expect(res.statusCode).toBe(400)
+    expect(res.json()).toMatchObject({ code: 'TRUST_DEVICE_NOT_ALLOWED' })
+    expect(String(res.headers['set-cookie'] ?? '')).not.toMatch(/trust_device/)
+    expect((await call('GET', '/v1/me', { jar })).statusCode).toBe(401)
+  })
+
+  it('finding 4: /v1/auth endpoints apply suspension and the 12-hour limit too', async () => {
+    const { jar } = await signIn(uname('cash_a2'))
+    await owner`update users set status = 'Suspended' where id = ${ids.user_cash_a2!}`
+    try {
+      const res = await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: PW, newPassword: 'another long password 1' } })
+      expect(res.statusCode).toBe(401)
+      const [n] = await owner`select count(*)::int as n from auth.session where user_id = (select id from auth."user" where username = ${uname('cash_a2')})`
+      expect(n!.n).toBe(0)
+    } finally {
+      await owner`update users set status = 'Active' where id = ${ids.user_cash_a2!}`
+    }
+    const again = await signIn(uname('cash_a2'))
+    await owner`update auth.session set created_at = now() - interval '13 hours'
+      where user_id = (select id from auth."user" where username = ${uname('cash_a2')})`
+    expect((await call('GET', '/v1/auth/get-session', { jar: again.jar })).statusCode).toBe(401)
+  })
+
+  it('finding 5: a parallel burst of guesses cannot get past the lockout', async () => {
+    const victim = uname('cash_a2')
+    const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => signIn(victim, 'parallel guess ' + i)))
+    expect(burst.every((b) => b.res.statusCode === 401)).toBe(true)
+    // At most 5 attempts reached the password check; the rest were refused as locked.
+    expect(events.filter((e) => e.action === 'auth.sign_in.failure').length).toBeLessThanOrEqual(5)
+    expect(events.filter((e) => e.action === 'auth.sign_in.refused_locked').length).toBeGreaterThanOrEqual(7)
+    expect((await signIn(victim)).res.statusCode).toBe(401) // the right password is refused while locked
+    await owner`delete from auth.login_failure where user_id = (select id from auth."user" where username = ${victim})`
+  })
+
+  it('finding 2: failed recovery attempts lock recovery only, never the Owner\'s normal TOTP sign-in', async () => {
+    const { secret } = await enrolMfa(uname('owner_a'))
+    await owner`delete from auth.mfa_recovery_failure where user_id = (select id from auth."user" where username = ${uname('owner_a')})`
+    for (let i = 0; i < 5; i++)
+      await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: uname('owner_a'), code: '000000' }, ip: `10.0.4.${i}` })
+    // Recovery is now locked, even with a correct code…
+    expect((await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: uname('owner_a'), code: totp(secret) }, ip: '10.0.4.9' })).statusCode).toBe(401)
+    // …but the Owner still signs in normally with password + TOTP.
+    expect((await call('GET', '/v1/me', { jar: await signInWithMfa(uname('owner_a'), secret) })).statusCode).toBe(200)
+    await owner`delete from auth.mfa_recovery_failure where user_id = (select id from auth."user" where username = ${uname('owner_a')})`
+  })
+
+  it('finding 7: a backup code works once, even when sent twice at the same moment', async () => {
+    const { backupCodes } = await enrolMfa(uname('owner_a'))
+    await lockOut(uname('owner_a'))
+    const code = backupCodes[1]!
+    const [a, b] = await Promise.all([
+      call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: uname('owner_a'), code }, ip: '10.0.5.1' }),
+      call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: uname('owner_a'), code }, ip: '10.0.5.2' }),
+    ])
+    expect([a.statusCode, b.statusCode].sort()).toEqual([200, 401])
+  })
+
+  it('finding 8: recovery refusals take the same minimum time whether or not the account exists', async () => {
+    const t0 = Date.now()
+    await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: `nobody-${run}`, code: '123456' }, ip: '10.0.6.1' })
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(590)
+  })
+
+  it('finding 1: the sign-in rate limit is per real client address and ignores spoofed headers', async () => {
+    const limited = buildApp({
+      sync: { store: inMemorySyncStore(), authenticate: async () => null },
+      identity: {
+        sql: api,
+        config: { secret: 'test-secret-test-secret-test-secret-0123456789', baseURL: 'http://localhost:3001', trustedOrigins: [ORIGIN], rateLimit: true, breachedPasswordCheck: false },
+        audit: { record: () => {} },
+      },
+    })
+    await limited.ready()
+    try {
+      const ip = `10.7.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`
+      const codes: number[] = []
+      for (let i = 0; i < 5; i++) {
+        const res = await call('POST', '/v1/auth/sign-in/username', {
+          on: limited,
+          ip,
+          headers: { 'x-forwarded-for': `203.0.113.${i}` }, // a different spoofed address each time
+          body: { username: `nobody-${run}`, password: 'wrong password here' },
+        })
+        codes.push(res.statusCode)
+      }
+      expect(codes.slice(0, 3)).toEqual([401, 401, 401])
+      expect(codes.slice(3)).toEqual([429, 429]) // spoofing did not create new buckets
+      const other = await call('POST', '/v1/auth/sign-in/username', {
+        on: limited,
+        ip: `10.8.${Math.floor(Math.random() * 250)}.1`,
+        body: { username: `nobody-${run}`, password: 'wrong password here' },
+      })
+      expect(other.statusCode).toBe(401) // another client is not blocked by the first one
+    } finally {
+      await limited.close()
     }
   })
 })

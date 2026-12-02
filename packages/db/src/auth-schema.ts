@@ -90,3 +90,13 @@ export const loginFailure = auth.table('login_failure', {
   lockedUntil: ts('locked_until'),
   lastFailedAt: ts('last_failed_at').notNull().defaultNow(),
 })
+
+/** Ours: Owner MFA recovery attempts, separate from Better Auth's two-factor lock (ADR 0004). */
+export const mfaRecoveryFailure = auth.table('mfa_recovery_failure', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  failedCount: integer('failed_count').notNull().default(0),
+  lockedUntil: ts('locked_until'),
+  lastFailedAt: ts('last_failed_at').notNull().defaultNow(),
+})

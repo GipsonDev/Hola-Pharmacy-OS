@@ -66,10 +66,16 @@ export function registerIdentity(app: FastifyInstance, identity: Identity, deps:
     url: `${AUTH_BASE_PATH}/*`,
     async handler(request, reply) {
       const url = new URL(request.url, `http://${request.headers.host}`)
+      // Better Auth rate-limits by x-forwarded-for. Never pass the client's own value (spoofable, or
+      // absent so everyone shares one bucket): use the address Fastify resolved, which honours
+      // the configured trustProxy hops only.
+      const headers = fromNodeHeaders(request.headers)
+      for (const h of ['x-forwarded-for', 'x-real-ip', 'forwarded', 'cf-connecting-ip', 'x-client-ip']) headers.delete(h)
+      headers.set('x-forwarded-for', request.ip)
       const res = await identity.auth.handler(
         new Request(url.toString(), {
           method: request.method,
-          headers: fromNodeHeaders(request.headers),
+          headers,
           ...(request.body !== undefined && request.body !== null ? { body: JSON.stringify(request.body) } : {}),
         }),
       )

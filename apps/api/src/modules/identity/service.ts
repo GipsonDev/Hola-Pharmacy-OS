@@ -71,54 +71,57 @@ export async function unlockUser(deps: Deps, caller: Caller, targetUserId: strin
 }
 
 const RECOVERY_FAILED = new IdentityError(401, 'recovery_failed', 'Could not verify. Check the code and try again')
+/** Every refusal takes at least this long, so timing does not reveal whether the account exists or is an Owner. */
+export const RECOVERY_MIN_FAILURE_MS = 600
 
 /**
  * An Owner who locked themselves out proves identity with their second factor (TOTP or
  * a backup code) and clears the password lockout (ADR 0004 condition d). It does not sign
- * them in. Every refusal looks the same. Failures count towards Better Auth's own
- * two-factor lockout, so this cannot be used to guess codes.
+ * them in. Every refusal looks the same and takes the same minimum time. Attempts count on
+ * a recovery counter of their own (5, then 1 hour), reserved before the code is checked, so
+ * recovery cannot be used to guess codes or to lock the Owner's normal TOTP sign-in.
  */
 export async function recoverOwnerByMfa(deps: Deps, input: { identifier: string; code: string }): Promise<void> {
+  const started = Date.now()
   const identifier = input.identifier.trim()
   const authUser = await deps.repo.findAuthUser(identifier.includes('@') ? { email: identifier } : { username: identifier })
-  const fail = (why: string) => {
+  const fail = async (why: string) => {
     deps.audit.record({ action: 'auth.unlock.mfa_recovery_failure', authUserId: authUser?.id, detail: { why } })
+    const wait = RECOVERY_MIN_FAILURE_MS - (Date.now() - started)
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait))
     return RECOVERY_FAILED
   }
-  if (!authUser || !authUser.twoFactorEnabled) throw fail('no_mfa_login')
+  if (!authUser || !authUser.twoFactorEnabled) throw await fail('no_mfa_login')
+  if (!(await deps.repo.reserveRecoveryAttempt(authUser.id))) throw await fail('recovery_locked')
   const login = await deps.repo.loginContext(authUser.id)
-  if (!login || login.status !== 'Active') throw fail('inactive')
+  if (!login || login.status !== 'Active') throw await fail('inactive')
   const access = await deps.repo.access(login.organizationId, login.userId)
-  if (!access.assignments.some((a) => a.role === 'Owner')) throw fail('not_owner')
+  if (!access.assignments.some((a) => a.role === 'Owner')) throw await fail('not_owner')
   const tf = await deps.repo.twoFactorRow(authUser.id)
-  if (!tf) throw fail('no_mfa_login')
-  if (tf.lockedUntil && tf.lockedUntil.getTime() > Date.now()) throw fail('mfa_locked')
+  if (!tf) throw await fail('no_mfa_login')
 
   const key = (await deps.auth.$context).secretConfig
   const code = input.code.trim()
-  let ok = false
-  let remainingBackupCodes: string | undefined
+  let method: 'totp' | 'backup_code'
   if (/^\d{6}$/.test(code)) {
+    method = 'totp'
     const secret = await symmetricDecrypt({ key, data: tf.secret })
-    ok = await createOTP(secret, { period: 30, digits: 6 }).verify(code)
+    if (!(await createOTP(secret, { period: 30, digits: 6 }).verify(code))) throw await fail('wrong_code')
   } else {
+    method = 'backup_code'
     const codes = JSON.parse(await symmetricDecrypt({ key, data: tf.backupCodes })) as string[]
-    if (codes.includes(code)) {
-      ok = true
-      remainingBackupCodes = await symmetricEncrypt({ key, data: JSON.stringify(codes.filter((c) => c !== code)) }) // single use
-    }
+    if (!codes.includes(code)) throw await fail('wrong_code')
+    const remaining = await symmetricEncrypt({ key, data: JSON.stringify(codes.filter((c) => c !== code)) })
+    // Single use even under concurrency: only one request can swap out the list it read.
+    if (!(await deps.repo.replaceBackupCodes(tf.id, tf.backupCodes, remaining))) throw await fail('backup_code_race')
   }
-  if (!ok) {
-    await deps.repo.recordMfaFailure(tf.id)
-    throw fail('wrong_code')
-  }
-  await deps.repo.resetMfaFailures(tf.id, remainingBackupCodes)
+  await deps.repo.clearRecoveryAttempts(authUser.id)
   const wasLocked = await deps.repo.clearFailures(authUser.id)
   deps.audit.record({
     action: 'auth.unlock.mfa_recovery',
     authUserId: authUser.id,
     userId: login.userId,
     organizationId: login.organizationId,
-    detail: { wasLocked, method: remainingBackupCodes === undefined ? 'totp' : 'backup_code' },
+    detail: { wasLocked, method },
   })
 }

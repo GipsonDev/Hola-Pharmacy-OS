@@ -26,13 +26,36 @@ begin
   end if;
 end $$;
 
+-- Least privilege, table by table. Future tables get SELECT and INSERT only by default:
+-- UPDATE and DELETE must be granted on purpose in the migration that creates them.
 grant usage on schema public to hola_app;
-grant select, insert, update, delete on all tables in schema public to hola_app;
+grant select, insert, update, delete on
+  legal_entities, premises, warehouses, stock_locations, users, role_assignments,
+  professional_credentials, master_products, product_packs, regulatory_rule_versions,
+  stock_batches
+to hola_app;
+-- Append-only: the API may add rows, never change or remove them (triggers also refuse).
+grant select, insert on inventory_movements, audit_events to hola_app;
+-- Sync outcomes are recorded once and may be moved to review; never deleted.
+grant select, insert, update on offline_sync_events to hola_app;
+-- Balances change only through movements (the trigger below), never directly.
+grant select on stock_balances, stock_balance_drift, negative_stock_exceptions to hola_app;
+-- Organizations: read and rename your own (row-level security below); creating one is a platform task.
+grant select, update on organizations to hola_app;
 grant usage, select on all sequences in schema public to hola_app;
-alter default privileges in schema public grant select, insert, update, delete on tables to hola_app;
+alter default privileges in schema public grant select, insert on tables to hola_app;
 alter default privileges in schema public grant usage, select on sequences to hola_app;
--- The migrator's bookkeeping is not the application's business.
-revoke all on table schema_migrations from hola_app;
+-- (schema_migrations, the migrator's bookkeeping, is deliberately not granted.)
+
+-- organizations was the one tenant table without row-level security in 0001.
+alter table organizations enable row level security;
+alter table organizations force row level security;
+create policy tenant_isolation on organizations using (id = app_current_org()) with check (id = app_current_org());
+
+-- The balance projection is written by the movement trigger, not by the API role, which
+-- has no write access to stock_balances: run the trigger with its owner's rights.
+alter function apply_movement_to_balance() security definer set search_path = pg_catalog, public;
+revoke execute on function apply_movement_to_balance() from public;
 
 -- ---------------------------------------------------------------- auth schema (Better Auth)
 create schema auth;
@@ -109,9 +132,20 @@ create table auth.rate_limit (
   last_request bigint not null
 );
 
--- Password lockout (Better Auth has none for passwords): 5 failures lock the account
--- for 15 minutes. Unlocked by time, by an Owner/GM, or (Owner) by MFA recovery.
+-- Password lockout (Better Auth has none for passwords): each attempt is counted before
+-- the password is checked, so parallel guesses cannot race past it; 5 attempts without a
+-- success lock the account for 15 minutes. Unlocked by time, by an Owner/GM, or (Owner)
+-- by MFA recovery.
 create table auth.login_failure (
+  user_id uuid primary key references auth."user"(id) on delete cascade,
+  failed_count integer not null default 0,
+  locked_until timestamptz,
+  last_failed_at timestamptz not null default now()
+);
+
+-- Owner MFA recovery has its own counter, so attacking recovery cannot lock the Owner's
+-- normal TOTP sign-in (Better Auth's two_factor lock). 5 failures lock recovery for 1 hour.
+create table auth.mfa_recovery_failure (
   user_id uuid primary key references auth."user"(id) on delete cascade,
   failed_count integer not null default 0,
   locked_until timestamptz,

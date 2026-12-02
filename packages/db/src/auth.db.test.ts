@@ -106,3 +106,82 @@ describe('API database role', () => {
     await expect(api`select * from schema_migrations`).rejects.toThrow(/permission denied/)
   })
 })
+
+describe('hola_app privileges (review of Step 1.2, finding 6)', () => {
+  it('AC-01: organizations are row-level secured too', async () => {
+    const seen = await withTenant(api, ids.org_a!, (tx) => tx`select id from organizations where id in (${ids.org_a!}, ${ids.org_b!})`)
+    expect(seen.map((r) => r.id)).toEqual([ids.org_a])
+    expect(await api`select id from organizations`).toHaveLength(0) // no tenant: nothing
+    const renamed = await withTenant(api, ids.org_a!, (tx) => tx`update organizations set name = name where id = ${ids.org_b!} returning id`)
+    expect(renamed).toHaveLength(0)
+  })
+
+  it('may add ledger rows, never change them; balances move only through movements', async () => {
+    const org = ids.org_a!
+    const [le] = await owner`insert into legal_entities (organization_id, legal_name) values (${org}, 'LE') returning id`
+    const [p] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category)
+      values (${org}, ${le!.id}, ${'P' + randomUUID().slice(0, 6)}, 'P', 'Retail Pharmacy') returning id`
+    const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${org}, ${p!.id}, 'Main', 'Store') returning id`
+    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${org}, 'Demo product', 'tablet') returning id`
+    const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry, unit_cost_tzs)
+      values (${org}, ${prod!.id}, 'DEMO-1', '2028-06-30', 100) returning id`
+    const key = randomUUID()
+
+    const [mv] = await withTenant(api, org, (tx) => tx`
+      insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
+        source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
+      values (${org}, 'purchase_receipt', ${loc!.id}, ${batch!.id}, 7, 'test', 'test', ${key}, ${ids.user_a!}, ${key}, now())
+      returning id`)
+    const [bal] = await withTenant(api, org, (tx) => tx`select on_hand from stock_balances where batch_id = ${batch!.id}`)
+    expect(Number(bal!.on_hand)).toBe(7) // the SECURITY DEFINER trigger still projects the balance
+
+    await expect(withTenant(api, org, (tx) => tx`update inventory_movements set quantity = 1 where id = ${mv!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(withTenant(api, org, (tx) => tx`delete from inventory_movements where id = ${mv!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(withTenant(api, org, (tx) => tx`delete from audit_events`)).rejects.toThrow(/permission denied/)
+    await expect(withTenant(api, org, (tx) => tx`update stock_balances set on_hand = 999 where batch_id = ${batch!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(withTenant(api, org, (tx) => tx`insert into stock_balances (organization_id, location_id, batch_id, on_hand)
+      values (${org}, ${loc!.id}, ${batch!.id}, 1)`)).rejects.toThrow(/permission denied/)
+  })
+
+  it('the balance trigger runs with a fixed search_path', async () => {
+    const [fn] = await owner`select prosecdef, proconfig from pg_proc where proname = 'apply_movement_to_balance'`
+    expect(fn!.prosecdef).toBe(true)
+    expect(fn!.proconfig).toContain('search_path=pg_catalog, public')
+  })
+})
+
+describe('db:roles guards (review of Step 1.2, finding 9)', () => {
+  const urlFor = (name: string) => {
+    const u = new URL(url)
+    u.username = name
+    u.password = 'long-enough-password'
+    return u.toString()
+  }
+
+  it('refuses to touch the migration owner', async () => {
+    const [me] = await owner`select current_user as name`
+    await expect(ensureApiLoginRole(owner, urlFor(me!.name))).rejects.toThrow(/migration owner/)
+    const [still] = await owner`select rolsuper or rolbypassrls as privileged from pg_roles where rolname = current_user`
+    expect(still!.privileged).toBe(true)
+  })
+
+  it('refuses a superuser role and a role that owns objects', async () => {
+    await owner.unsafe(`
+      do $$ begin
+        if not exists (select from pg_roles where rolname = 'hola_super_dbtest') then create role hola_super_dbtest superuser; end if;
+        if not exists (select from pg_roles where rolname = 'hola_owner_dbtest') then create role hola_owner_dbtest; end if;
+      end $$;
+      create table if not exists owned_by_owner_dbtest (id int);
+      alter table owned_by_owner_dbtest owner to hola_owner_dbtest;
+    `)
+    await expect(ensureApiLoginRole(owner, urlFor('hola_super_dbtest'))).rejects.toThrow(/superuser or BYPASSRLS/)
+    await expect(ensureApiLoginRole(owner, urlFor('hola_owner_dbtest'))).rejects.toThrow(/owns database objects/)
+  })
+
+  it('stores the password as a SCRAM verifier and the role can sign in', async () => {
+    const [r] = await owner`select rolpassword like 'SCRAM-SHA-256$%' as scram from pg_authid where rolname = 'hola_api_dbtest'`
+    expect(r!.scram).toBe(true)
+    const [one] = await api`select 1 as ok`
+    expect(one!.ok).toBe(1)
+  })
+})
