@@ -9,8 +9,13 @@ case "$file" in
   *) exit 0 ;;
 esac
 dir=$(dirname "$file")
-while [ "$dir" != "/" ] && [ ! -f "$dir/package.json" ]; do dir=$(dirname "$dir"); done
-[ -f "$dir/package.json" ] || exit 0
+# Walk up to the nearest package.json. Stop when dirname no longer changes the
+# path: the top is "/" on Unix but "C:" on Windows, so checking for "/" loops forever.
+while [ ! -f "$dir/package.json" ]; do
+  parent=$(dirname "$dir")
+  [ "$parent" = "$dir" ] && exit 0
+  dir=$parent
+done
 grep -q '"typecheck"' "$dir/package.json" || exit 0
 if ! out=$(cd "$dir" && pnpm -s typecheck 2>&1); then
   echo "Typecheck failed in $dir:" >&2
