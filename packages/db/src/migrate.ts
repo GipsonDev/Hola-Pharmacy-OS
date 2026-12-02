@@ -5,7 +5,7 @@
  */
 import { readdir, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import postgres from 'postgres'
 
 const dir = fileURLToPath(new URL('../migrations/', import.meta.url))
@@ -40,7 +40,16 @@ export async function migrate(databaseUrl: string, log: (s: string) => void = co
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// pathToFileURL keeps this working on Windows paths (C:\...)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!process.env.DATABASE_URL) {
+    // Fall back to the repo's .env for local development
+    try {
+      process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url)))
+    } catch {
+      // no .env file: the check below reports the missing variable
+    }
+  }
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL is not set')
   const applied = await migrate(url)

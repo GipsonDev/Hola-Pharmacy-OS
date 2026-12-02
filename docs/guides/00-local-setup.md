@@ -1,0 +1,73 @@
+# Local setup
+
+One-time setup for running everything, including all tests, on your own machine.
+
+## 1. Install
+
+| Tool | Version | Why |
+| --- | --- | --- |
+| Git | latest | Source control. On Windows, Git for Windows also installs **Git Bash**, which Claude Code and the repo's hooks need |
+| Node.js | 22 LTS | Runs the API, builds the apps, runs tests |
+| pnpm | 10 (`npm install -g pnpm@10`) | Package manager for the monorepo |
+| Docker Desktop | latest | Runs PostgreSQL 17 for development and database tests |
+| Go | 1.24+ | Builds and tests the print agent only |
+| VS Code + Claude Code extension | latest | Where you work with Claude Code |
+
+## 2. About XAMPP
+
+XAMPP is not used by this project. It ships Apache, PHP and MySQL/MariaDB; Hola Pharmacy OS needs **PostgreSQL**, which runs in Docker. You can keep XAMPP installed, but:
+
+- **Stop XAMPP's MySQL and Apache while you work** to free memory and avoid confusion. They use ports 3306 and 80/443, which don't clash with this project (5432, 3001, 5173, 5174).
+- **Don't install PostgreSQL through XAMPP add-ons or a second local Postgres.** If something else already uses port 5432, either stop it or change the port in `docker-compose.yml` and `.env`.
+
+## 3. First run
+
+```bash
+git clone https://github.com/GipsonDev/Hola-Pharmacy-OS.git
+cd Hola-Pharmacy-OS
+pnpm install
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+docker compose up -d postgres
+pnpm db:migrate
+pnpm check                    # typecheck + unit tests
+```
+
+Database tests (tenant isolation, append-only ledger, idempotency):
+
+```bash
+# Git Bash / macOS / Linux
+DATABASE_URL=postgres://hola:hola@localhost:5432/hola pnpm --filter @hola/db test:db
+# PowerShell
+$env:DATABASE_URL="postgres://hola:hola@localhost:5432/hola"; pnpm --filter @hola/db test:db
+```
+
+Print agent tests:
+
+```bash
+cd apps/print-agent && go test ./...
+```
+
+Everything should pass before you start Phase 1. If anything fails, paste the error into Claude Code with: *"Setup check failed on my machine. Here is the output. Diagnose it; don't change application code unless the fix needs it."*
+
+## 4. Run the apps
+
+```bash
+pnpm --filter @hola/api dev     # http://localhost:3001/health
+pnpm --filter @hola/web dev     # http://localhost:5173
+pnpm --filter @hola/pos dev     # http://localhost:5174
+```
+
+## 5. Claude Code settings
+
+- Open the repo folder in VS Code and start Claude Code there. It reads `CLAUDE.md` automatically.
+- The repo's hooks (`.claude/hooks/*.sh`) run with `bash`. On Windows, make sure Git Bash is installed; Claude Code uses it.
+- Keep permission prompts on. Approve file edits, but read every `git push`, `pnpm add` and migration command before approving.
+- The Playwright MCP server in `.mcp.json` starts on first use (it needs `npx` and downloads a browser the first time).
+
+## 6. Fresh database
+
+To start over with an empty database:
+
+```bash
+docker compose down -v && docker compose up -d postgres && pnpm db:migrate
+```
