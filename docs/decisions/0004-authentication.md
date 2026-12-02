@@ -1,6 +1,6 @@
 # 0004 — Authentication
 
-Status: **Proposed**, 2 Dec 2026 · open questions answered (see the end); awaiting approval before Phase 1 Step 1.2
+Status: **Accepted**, 2 Dec 2026 (PR #11). Amended in Step 1.2 with the approved changes, the unlock paths and the spike's findings (see "Changes in Step 1.2" below).
 
 ## Requirements (from the spec)
 
@@ -52,13 +52,32 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 | Sign-in | Back office: email + password. Cashiers and staff without email: **staff number** + password via the `username` plugin, with an internal placeholder email that is never mailed. A manager resets their passwords; no SMS. | `users.email` is optional; no SMS provider or staff phone numbers needed |
 | Password hashing | **Argon2id** via `@node-rs/argon2` (documented `password.hash/verify` override) | OWASP's first choice; replaces scrypt |
 | Password rules | Minimum 10 characters, no composition rules, `haveIBeenPwned` check on set/change (sends only a 5-character hash prefix) | NIST-style; blocks known-breached passwords |
-| Lockout | Our `hooks.before` on sign-in: after 5 failed passwords for an account, lock it for 15 minutes and audit it; per-IP rate limit stays on, stored in the database | Better Auth has none for passwords |
+| Lockout | Our `hooks.before` on sign-in: after 5 failed passwords for an account, lock it for 15 minutes and audit it; a locked account gets the same answer as a wrong password; per-IP rate limit stays on, stored in the database. Failed TOTP codes use Better Auth's own two-factor lockout (10 failures, 15 minutes). Unlock paths: see "Unlocking" below | Better Auth has none for passwords |
 | MFA | TOTP + backup codes at sign-in, **required** for Owner, General Manager, System Administrator and Superintendent / PIC: until they enrol, their session can only reach the enrolment screen (our hook, since the plugin is opt-in) | R1 |
 | Sessions | Database sessions; `session.cookieCache` **off**. Back office: ends after **1 hour idle** (`expiresIn` 1 hour, sliding with `updateAge` 5 minutes) and after **12 hours** at most (our hook compares the session's creation time, since Better Auth has no absolute cap). POS: ends at sign-out or shift close, 12 hours at most. | R2: revocation takes effect on the next request; shared office PCs do not stay signed in |
-| Suspension | Suspending a user (our `users.status`) calls `revokeUserSessions` and revokes their offline grants | R2 |
+| Suspension | Our `users.status`. The caller hook checks it on every request; a suspended user's sessions are deleted at once, sign-in is refused, and (Phase 5) their offline grants are revoked. The Better Auth admin plugin is **not** used, so there is no second "role" field next to ours | R2 |
 | Cookies and CSRF | `HttpOnly`, `Secure`, `SameSite=Strict` session cookie; Origin check on every state-changing request; `trustedOrigins` lists the back office and POS origins only | R8 |
-| Audit | `hooks.after` and `databaseHooks` write sign-in, failed sign-in, sign-out, MFA enrol/verify, lockout and revocation events to the audit service, with no passwords, codes or tokens in them | R9 |
-| Not used | Social sign-in, magic links, impersonation (the admin plugin's impersonation stays disabled) | Not needed; impersonation conflicts with accountability |
+| Audit | `hooks.after` and `databaseHooks` record sign-in, failed sign-in, sign-out, MFA failures, lockout, unlock and revocation events, with no passwords, codes or tokens in them. Until the hash-chained audit service exists (Step 1.7) they go to the structured log as `auth.*` events | R9 |
+| Not used | Social sign-in, magic links, the admin plugin (and with it impersonation) | Not needed; impersonation conflicts with accountability |
+
+### Unlocking (condition d)
+
+| Who is locked | How it is unlocked | Logged as |
+| --- | --- | --- |
+| Anyone | Automatically after 15 minutes | — |
+| An Owner | **MFA recovery** only: `POST /v1/auth-recovery/owner-unlock` with their staff number or email and a current TOTP code or an unused backup code (used once). It clears the password lockout; it does not sign them in. Every refusal looks the same, failures count towards the two-factor lockout, and the route is limited to 5 attempts per minute per address. Nobody else can unlock an Owner. | `auth.unlock.mfa_recovery`, failures `auth.unlock.mfa_recovery_failure` |
+| Any other user | An **Owner**, or a **General Manager** for staff whose every premises is one of theirs and who hold no manager role (`canUnlockUser` in `packages/rules`), with a reason: `POST /v1/identity/users/:userId/unlock`. Nobody unlocks themselves this way. | `auth.unlock` with actor, target, organization and reason |
+
+### Changes in Step 1.2 (approved 2 Dec 2026, or found by the spike)
+
+- No Better Auth admin plugin: suspension uses `users.status` and deletes sessions (above).
+- Auth events go to the structured log until Step 1.7.
+- Public sign-up is disabled, and that also blocks Better Auth's server-side sign-up call. Logins are created only by `createStaffLogin()` through Better Auth's internal adapter, for an existing user of the organization.
+- Staff numbers need a custom username rule: 3–30 letters, digits and hyphens (the plugin's default rejects hyphens).
+- Better Auth's generated schema uses `text` ids and timestamps without time zone; our `auth` tables use `uuid` and `timestamptz` (migration 0002), which the Drizzle adapter accepts.
+- With MFA on, the password step creates no session; our hooks record it as `auth.sign_in.mfa_pending`, not as a sign-in, and decide that from the user's MFA flag because the two-factor plugin sets its response after our hook runs.
+- `app_login_context()` is the only lookup before a tenant is known: `SECURITY DEFINER`, `search_path = pg_catalog, public, auth`, executable by `hola_app` only. Its owner must bypass row-level security; migration 0002 refuses to run otherwise.
+- Pinned versions: `better-auth`, `@better-auth/core`, `@better-auth/drizzle-adapter` 1.7.29; `@better-auth/utils` 0.5.1 (it has no 1.7.29 release).
 
 ### 2. Terminals: enrolment and device identity (ours)
 

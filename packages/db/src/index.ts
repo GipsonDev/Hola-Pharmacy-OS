@@ -1,14 +1,27 @@
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from './schema.ts'
+import * as authSchema from './auth-schema.ts'
 
 export * as schema from './schema.ts'
-export { migrate } from './migrate.ts'
+export * as authSchema from './auth-schema.ts'
+export { migrate, migrationChecksum } from './migrate.ts'
+export { ensureApiLoginRole } from './roles.ts'
 
-export function createDb(databaseUrl: string) {
-  const client = postgres(databaseUrl)
-  return { db: drizzle(client, { schema }), client }
+export type Sql = postgres.Sql
+export type TransactionSql = postgres.TransactionSql
+
+/** Drizzle over an existing client, so the app and Better Auth share one connection pool. */
+export function drizzleDb(client: postgres.Sql) {
+  return drizzle(client, { schema: { ...schema, ...authSchema } })
 }
+
+export function createDb(databaseUrl: string, options: postgres.Options<Record<string, never>> = {}) {
+  const client = postgres(databaseUrl, { onnotice: () => {}, ...options })
+  return { db: drizzleDb(client), client }
+}
+
+export type Db = ReturnType<typeof drizzleDb>
 
 /**
  * Runs `work` in a transaction scoped to one organization. Row-level security

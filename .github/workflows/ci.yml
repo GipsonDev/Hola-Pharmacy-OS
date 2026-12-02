@@ -35,8 +35,12 @@ jobs:
       - run: pnpm test
       - name: Apply migrations to a clean database
         run: pnpm db:migrate
-      - name: Ledger database tests
+      - name: Database tests (ledger, RLS, auth roles and functions)
         run: pnpm --filter @hola/db test:db
+      - name: API database tests (sign-in, MFA, lockout, sessions, AC-01, AC-02)
+        run: pnpm --filter @hola/api test:db
+        env:
+          LOG_LEVEL: silent
       - name: Print agent
         working-directory: apps/print-agent
         run: go vet ./... && go test ./...

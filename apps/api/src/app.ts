@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify'
 import { healthRoutes } from './modules/health/routes.ts'
 import { syncRoutes, type SyncDeps } from './modules/sync/routes.ts'
+import { buildIdentity, registerIdentity, type Identity, type IdentityDeps } from './modules/identity/routes.ts'
 
 /**
  * Modular monolith: one Fastify plugin per spec domain under src/modules/<domain>.
@@ -13,11 +14,19 @@ import { syncRoutes, type SyncDeps } from './modules/sync/routes.ts'
  */
 export type AppDeps = {
   sync: SyncDeps
+  /** Sign-in and the caller hook (ADR 0004). Optional only so unit tests can run without a database. */
+  identity?: IdentityDeps
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    identity: Identity | null
+  }
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({
-    logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
+    logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'] },
   })
 
   // Stable, actionable error shape (spec §13.1)
@@ -35,5 +44,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.register(healthRoutes)
   app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })
+
+  if (deps.identity) {
+    const identity = buildIdentity(app, deps.identity)
+    app.decorate('identity', identity)
+    registerIdentity(app, identity, { breachedPasswordCheck: deps.identity.config.breachedPasswordCheck })
+  } else {
+    app.decorate('identity', null)
+  }
   return app
 }

@@ -1,13 +1,42 @@
+import { fileURLToPath } from 'node:url'
+import { createDb } from '@hola/db'
 import { buildApp } from './app.ts'
 import { inMemorySyncStore } from './modules/sync/store.ts'
 
-// TODO(phase-1): replace the in-memory store with the Postgres repository and real authentication.
+try {
+  process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url))) // local development
+} catch {
+  // no .env file: use the environment as given
+}
+
+function required(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error(`${name} is not set (see .env.example)`)
+  return value
+}
+
+const production = process.env.NODE_ENV === 'production'
+// The API connects as its own login role (pnpm db:roles), never as the migration owner.
+const { client } = createDb(required('API_DATABASE_URL'), { max: 10 })
+
 const app = buildApp({
-  sync: {
-    store: inMemorySyncStore(),
-    authenticate: async () => null,
+  // TODO(phase-1 Step 1.3 / PR C): Postgres sync store, and authenticate with the terminal token.
+  sync: { store: inMemorySyncStore(), authenticate: async () => null },
+  identity: {
+    sql: client,
+    config: {
+      secret: required('BETTER_AUTH_SECRET'),
+      baseURL: process.env.BETTER_AUTH_URL ?? `http://localhost:${process.env.API_PORT ?? 3001}`,
+      trustedOrigins: (process.env.AUTH_TRUSTED_ORIGINS ?? 'http://localhost:5173,http://localhost:5174')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean),
+      rateLimit: process.env.AUTH_RATE_LIMIT !== 'off',
+      breachedPasswordCheck: production || process.env.AUTH_BREACHED_PASSWORD_CHECK === 'on',
+    },
   },
 })
 
+app.addHook('onClose', async () => client.end())
 const port = Number(process.env.API_PORT ?? 3001)
 await app.listen({ port, host: '0.0.0.0' })

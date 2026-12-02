@@ -16,6 +16,7 @@
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @hola/db migrate",
+    "db:roles": "pnpm --filter @hola/db roles",
     "check": "pnpm typecheck && pnpm test"
   },
   "devDependencies": {

@@ -88,3 +88,26 @@ export const offlineSyncEvents = pgTable('offline_sync_events', {
   status: text('status').$type<'accepted' | 'accepted_with_exception' | 'rejected' | 'review_required'>().notNull(),
   outcome: jsonb('outcome').notNull(),
 })
+
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  fullName: text('full_name').notNull(),
+  email: text('email'),
+  status: text('status').$type<'Active' | 'Suspended'>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0002: link to the login identity in the auth schema
+  authUserId: uuid('auth_user_id').unique(),
+})
+
+export const roleAssignments = pgTable('role_assignments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  role: text('role')
+    .$type<'Owner' | 'General Manager' | 'Superintendent / PIC' | 'PharmTech' | 'Inventory Officer' | 'Cashier' | 'System Administrator'>()
+    .notNull(),
+  premisesId: uuid('premises_id'),
+  effectiveFrom: date('effective_from').notNull(),
+  effectiveTo: date('effective_to'),
+})
