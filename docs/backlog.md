@@ -16,7 +16,13 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 
 ## Phase 0 — Discovery & decisions (to 15 Jan 2027) · Gate G1
 
-- [ ] Sign the 10 decisions (VFD supplier, aggregator, hosting, pilot premises, catalogue steward, accounting package, targets…)
+- [x] Record the Phase 0 decisions: ADRs 0006–0013 (2 Dec 2026). VAT (0008) and fiscal (0007) are provisional
+- [ ] Tax adviser confirms VAT per product and the tax-line rounding rule (ADR 0008, by 28 Feb 2027)
+- [ ] Review API docs of 2–3 TRA-approved VFD suppliers and choose one (ADR 0007, by 31 Mar 2027)
+- [ ] Confirm with Snippe: sandbox for testing, payment expiry time (ADR 0009)
+- [ ] Choose the Tanzanian data centre; set owner and date for PDPC data-controller registration, before pilot go-live (ADR 0010)
+- [ ] Confirm the journal export format and columns with whoever keeps the accounts (ADR 0011)
+- [ ] Name a deputy catalogue steward (ADR 0012)
 - [ ] Hardware bake-off: scanners, 80 mm receipt printer, 50 × 25 mm label printer, cash drawer, two counter devices; record results in docs/decisions
 - [ ] Prototype tests with three cashiers and the superintendent pharmacist (Make prototype as of Prompt 4)
 - [ ] Export current product, stock and supplier data to size migration
@@ -53,7 +59,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts (AC-08, AC-17)
 - [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
 - [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
-- [ ] Split tender and Snippe mobile-money collection (USSD push, signed webhooks, status fallback); tenders unverified until confirmed **[Make Prompt 9 §1]** (AC-25)
+- [ ] Split tender and Snippe mobile-money collection behind a payment-provider adapter (USSD push, signed webhooks, status fallback; provider calls through the pg-boss queue); tenders unverified until confirmed (ADR 0009) **[Make Prompt 9 §1]** (AC-25)
 - [ ] Shifts: opening float, close and count, variance review
 
 ## Phase 5 — Offline POS & sync (to 2 Jul 2027) · Gate G3
@@ -70,12 +76,13 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Backup and restore drill within RPO/RTO (AC-29)
 - [ ] Load test against the V2.1 targets
 - [ ] Migration dry run per pilot branch; SOPs and training in Kiswahili
-- [ ] Fiscal arrangement in place for pilot counters
+- [ ] Fiscal arrangement in place for pilot counters (EFD per ADR 0007, unless replaced)
+- [ ] PDPC data-controller registration done (ADR 0010)
 
 ## Release 2 — in parallel (7 Jun – 3 Sep 2027)
 
 - [ ] Wholesale premises, customers with verification, quotations, credit limits, invoices, partial payments, ageing **[Make Prompt 9 §4]**
-- [ ] Snippe settlement reconciliation (daily match, fees, mismatch review queue); collection itself is built in Phase 4
+- [ ] Snippe settlement reconciliation (daily match, fees, mismatch review queue); collection itself is built in Phase 4 (ADR 0009)
 - [ ] TRA VFD integration through the approved supplier; fiscal states and credit notes
 - [ ] Accounting journal export; replenishment suggestions; owner dashboards with scope and freshness on every KPI (AC-30)
 
