@@ -11,3 +11,6 @@ coverage/
 apps/print-agent/bin/
 playwright-report/
 test-results/
+
+# Phase 0 data-migration exports: real business and customer data, never commit
+migration-samples/
