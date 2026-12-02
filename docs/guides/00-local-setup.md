@@ -76,7 +76,7 @@ docker compose down -v && docker compose up -d postgres && pnpm db:migrate
 
 Before the migrator normalised line endings, a database migrated from a Windows checkout (CRLF) stored a different checksum than a Linux checkout (LF) produces. Migrations are now always checked out with LF (`packages/db/migrations/.gitattributes`) and checksummed as LF. If your local database was created before that change:
 
-1. Re-check out the migrations so they get LF endings (this changes no content):
+1. Re-check out the migrations so your copies follow the new LF rule (this changes no content; it keeps `git status` clean and lets the line-ending test in `pnpm check` pass):
 
    ```powershell
    Remove-Item packages/db/migrations/*.sql; git checkout -- packages/db/migrations
