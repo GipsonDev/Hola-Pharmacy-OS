@@ -38,7 +38,7 @@ pnpm dev
 
 ## Working with Claude Code
 
-Open the folder in VS Code with the Claude Code extension. `CLAUDE.md` gives Claude the stack, commands and non-negotiable rules; `.claude/` holds hooks (typecheck after edits, block edits to committed migrations) and reviewer subagents. Pick the next unticked item in `docs/backlog.md`, ask Claude to plan it against the relevant `docs/spec` file, then build it test-first.
+Start with [docs/guides/README.md](docs/guides/README.md): local setup, the solo workflow, and copy-paste prompts for every phase. Open the folder in VS Code with the Claude Code extension. `CLAUDE.md` gives Claude the stack, commands and non-negotiable rules; `.claude/` holds hooks (typecheck after edits, block edits to committed migrations) and reviewer subagents. Pick the next unticked item in `docs/backlog.md`, ask Claude to plan it against the relevant `docs/spec` file, then build it test-first.
 
 ## Important
 

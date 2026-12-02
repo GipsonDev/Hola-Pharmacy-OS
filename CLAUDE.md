@@ -1,6 +1,6 @@
 # Hola Pharmacy OS — guide for Claude Code
 
-Multi-branch pharmacy platform for Tanzania Mainland: retail pharmacies, ADDOs (Duka la Dawa Muhimu) and wholesale, with central procurement, batch/expiry stock ledger, offline POS, and TRA/payment integrations. The spec is in `docs/spec/` (start with `docs/spec/README.md`). The build plan is `docs/backlog.md`.
+Multi-branch pharmacy platform for Tanzania Mainland: retail pharmacies, ADDOs (Duka la Dawa Muhimu) and wholesale, with central procurement, batch/expiry stock ledger, offline POS, and TRA/payment integrations. The spec is in `docs/spec/` (start with `docs/spec/README.md`). The build plan is `docs/backlog.md`; the step-by-step prompts for each phase are in `docs/guides/`. The developer works solo and reviews every PR: keep each PR to one guide step.
 
 ## Stack (decided — see docs/decisions/0001-stack.md)
 
