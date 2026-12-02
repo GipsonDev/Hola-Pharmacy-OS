@@ -71,3 +71,17 @@ To start over with an empty database:
 ```bash
 docker compose down -v && docker compose up -d postgres && pnpm db:migrate
 ```
+
+### "Migration … was edited after it was applied", but nobody edited it
+
+Before the migrator normalised line endings, a database migrated from a Windows checkout (CRLF) stored a different checksum than a Linux checkout (LF) produces. Migrations are now always checked out with LF (`packages/db/migrations/.gitattributes`) and checksummed as LF. If your local database was created before that change:
+
+1. Re-check out the migrations so your copies follow the new LF rule (this changes no content; it keeps `git status` clean and lets the line-ending test in `pnpm check` pass):
+
+   ```powershell
+   Remove-Item packages/db/migrations/*.sql; git checkout -- packages/db/migrations
+   ```
+
+2. Reset the local database with the "Fresh database" command above. This deletes all local data.
+
+Never do this to a shared or production database: there, compare the file with the applied version and ask before changing anything.
