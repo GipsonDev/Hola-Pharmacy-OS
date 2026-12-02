@@ -23,9 +23,9 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Choose the Tanzanian data centre; set owner and date for PDPC data-controller registration, before pilot go-live (ADR 0010)
 - [ ] Confirm the journal export format and columns with whoever keeps the accounts (ADR 0011)
 - [ ] Name a deputy catalogue steward (ADR 0012)
-- [ ] Hardware bake-off: scanners, 80 mm receipt printer, 50 × 25 mm label printer, cash drawer, two counter devices; record results in docs/decisions
-- [ ] Prototype tests with three cashiers and the superintendent pharmacist (Make prototype as of Prompt 4)
-- [ ] Export current product, stock and supplier data to size migration
+- [ ] Hardware bake-off: scanners, 80 mm receipt printer, 50 × 25 mm label printer, cash drawer, two counter devices; record results in docs/decisions (deferred 2 Dec 2026: blocker at the top of Phase 3)
+- [ ] Prototype tests with three cashiers and the superintendent pharmacist (Make prototype as of Prompt 4) (deferred 2 Dec 2026: blocker at the top of Phase 4)
+- [ ] Export current product, stock and supplier data to size migration (deferred 2 Dec 2026: blocker at the top of Phase 6)
 
 ## Phase 1 — Foundation (to 26 Feb 2027)
 
@@ -47,6 +47,8 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 
 ## Phase 3 — Procurement & transfers (to 21 May 2027)
 
+- [ ] **BLOCKER before Step 3.5 (labels and printing):** run the Phase 0 hardware tests ([docs/guides/hardware-test.md](guides/hardware-test.md)) and record ADR 0005-counter-hardware
+
 - [ ] Suppliers, POs, approval (no stock effect) (AC-10)
 - [ ] Goods receipt with several batches per line, GTIN scan, invoice quantity/price check **[Make Prompt 7]** (AC-10)
 - [ ] Supplier invoices, 3-way match, payables (V2.1 §5)
@@ -55,6 +57,8 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Recall: block → locate across premises → quarantine/return → disposal evidence **[Make Prompt 9 §5]** (AC-15); cold-chain excursions (AC-16)
 
 ## Phase 4 — POS & dispensing, online (to 28 May 2027, parallel with Phase 3)
+
+- [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 user sessions ([docs/guides/usability-test-plan.md](guides/usability-test-plan.md)) and add the findings to this backlog
 
 - [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts (AC-08, AC-17)
 - [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
@@ -71,6 +75,8 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Playwright: browser restart, power cut mid-checkout, 72 h offline, 2,000-event backlog (AC-19, AC-24)
 
 ## Phase 6 — Hardening & migration (to 30 Jul 2027)
+
+- [ ] **BLOCKER before Step 6.4 (migration tooling):** put the current system's exports in `migration-samples/` (gitignored) and write `docs/guides/migration-findings.md` (Phase 0 step 0.4)
 
 - [ ] External penetration test; privacy review (AC-28)
 - [ ] Backup and restore drill within RPO/RTO (AC-29)
