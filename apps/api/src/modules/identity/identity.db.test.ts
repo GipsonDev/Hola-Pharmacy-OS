@@ -133,7 +133,7 @@ beforeAll(async () => {
   await app.ready()
 
   for (const org of ['a', 'b']) {
-    const [o] = await owner`insert into organizations (name) values (${`Auth API org ${org} ${run}`}) returning id`
+    const [o] = await owner`insert into organizations (name, login_code) values (${`Auth API org ${org} ${run}`}, ${org + run}) returning id`
     const [le] = await owner`insert into legal_entities (organization_id, legal_name) values (${o!.id}, ${'LE ' + org}) returning id`
     ids[`org_${org}`] = o!.id
     for (const p of org === 'a' ? ['a1', 'a2'] : ['b1']) {
@@ -157,8 +157,8 @@ beforeAll(async () => {
     ids[`user_${key}`] = u!.id
     await createStaffLogin(
       { auth: identity.auth, repo: identity.repo, audit: identity.audit, breachedPasswordCheck: false },
-      { organizationId: ids[`org_${org}`]!, userId: u!.id, username: `${key.replace('_', '-')}-${run}`, name: key, password: PW },
-    )
+      { organizationId: ids[`org_${org}`]!, userId: u!.id, staffNumber: key.replace('_', '-'), name: key, password: PW },
+    ).then((r) => (ids[`login_${key}`] = r.login))
   }
 })
 
@@ -173,7 +173,10 @@ beforeEach(() => {
   clock = null
 })
 
-const uname = (key: string) => `${key.replace('_', '-')}-${run}`
+/** The stored login of a fixture user: "<organization login code>.<staff number>". */
+const uname = (key: string) => ids[`login_${key}`]!
+/** A well-formed login that belongs to nobody. */
+const NOBODY = `zz${run}.nobody`
 
 // ------------------------------------------------------------------ tests
 describe('database role', () => {
@@ -208,7 +211,7 @@ describe('sign-in (ADR 0004 §1)', () => {
 
   it('a wrong password and an unknown user get the same answer', async () => {
     const wrong = await signIn(uname('cash_a1'), 'not the password')
-    const unknown = await signIn(`nobody-${run}`, 'not the password')
+    const unknown = await signIn(NOBODY, 'not the password')
     expect(wrong.res.statusCode).toBe(401)
     expect(unknown.res.statusCode).toBe(401)
     expect(wrong.res.json()).toEqual(unknown.res.json())
@@ -272,7 +275,7 @@ describe('lockout and unlock (ADR 0004 condition d)', () => {
     await lockOut(uname('cash_a2'))
     const right = await signIn(uname('cash_a2'))
     expect(right.res.statusCode).toBe(401)
-    expect(right.res.json()).toEqual((await signIn(`nobody-${run}`)).res.json())
+    expect(right.res.json()).toEqual((await signIn(NOBODY)).res.json())
     expect(events.filter((e) => e.action === 'auth.lockout')).toHaveLength(1)
     const [row] = await owner`select locked_until > now() + interval '14 minutes' as long_enough from auth.login_failure
       where user_id = (select id from auth."user" where username = ${uname('cash_a2')})`
@@ -339,14 +342,14 @@ describe('lockout and unlock (ADR 0004 condition d)', () => {
     const { secret } = await enrolMfa(gm)
     const res = await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: gm, code: totp(secret) }, ip: '10.0.2.1' })
     expect(res.statusCode).toBe(401)
-    const unknown = await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: `nobody-${run}`, code: '123456' }, ip: '10.0.2.1' })
+    const unknown = await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: NOBODY, code: '123456' }, ip: '10.0.2.1' })
     expect(unknown.json()).toEqual(res.json())
   })
 
   it('MFA recovery is rate-limited per address', async () => {
     const codes = []
     for (let i = 0; i < 6; i++)
-      codes.push((await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: `nobody-${run}`, code: '123456' }, ip: '10.0.3.1' })).statusCode)
+      codes.push((await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: NOBODY, code: '123456' }, ip: '10.0.3.1' })).statusCode)
     expect(codes.slice(0, 5)).toEqual([401, 401, 401, 401, 401])
     expect(codes[5]).toBe(429)
   })
@@ -458,7 +461,7 @@ describe('review of Step 1.2: fixes', () => {
 
   it('finding 8: recovery refusals take the same minimum time whether or not the account exists', async () => {
     const t0 = Date.now()
-    await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: `nobody-${run}`, code: '123456' }, ip: '10.0.6.1' })
+    await call('POST', '/v1/auth-recovery/owner-unlock', { body: { identifier: NOBODY, code: '123456' }, ip: '10.0.6.1' })
     expect(Date.now() - t0).toBeGreaterThanOrEqual(590)
   })
 
@@ -480,7 +483,7 @@ describe('review of Step 1.2: fixes', () => {
           on: limited,
           ip,
           headers: { 'x-forwarded-for': `203.0.113.${i}` }, // a different spoofed address each time
-          body: { username: `nobody-${run}`, password: 'wrong password here' },
+          body: { username: NOBODY, password: 'wrong password here' },
         })
         codes.push(res.statusCode)
       }
@@ -489,7 +492,7 @@ describe('review of Step 1.2: fixes', () => {
       const other = await call('POST', '/v1/auth/sign-in/username', {
         on: limited,
         ip: `10.8.${Math.floor(Math.random() * 250)}.1`,
-        body: { username: `nobody-${run}`, password: 'wrong password here' },
+        body: { username: NOBODY, password: 'wrong password here' },
       })
       expect(other.statusCode).toBe(401) // another client is not blocked by the first one
     } finally {
@@ -516,5 +519,51 @@ describe('re-review of Step 1.2 (N3)', () => {
     expect(new Set(answers.map((r) => r.json().code))).toEqual(new Set(['INVALID_PASSWORD'])) // locked looks the same
     expect((await signIn(victim)).res.statusCode).toBe(401) // and sign-in is now locked too
     await owner`delete from auth.login_failure where user_id = (select id from auth."user" where username = ${victim})`
+  })
+})
+
+describe('decisions of 2 Dec 2026 and third review', () => {
+  const failures = async (login: string) =>
+    (await owner`select coalesce((select failed_count from auth.login_failure where user_id = (select id from auth."user" where username = ${login})), 0) as n`)[0]!.n as number
+
+  it('staff numbers are unique per organization: two organizations can use the same one', async () => {
+    const identity = app.identity!
+    const deps = { auth: identity.auth, repo: identity.repo, audit: identity.audit, breachedPasswordCheck: false }
+    // cash-a1 exists in org A; org B may use the same staff number.
+    const [u] = await owner`insert into users (organization_id, full_name) values (${ids.org_b!}, 'Same number in B') returning id`
+    await owner`insert into role_assignments (organization_id, user_id, role, premises_id) values (${ids.org_b!}, ${u!.id}, 'Cashier', ${ids.prem_b1!})`
+    const created = await createStaffLogin(deps, { organizationId: ids.org_b!, userId: u!.id, staffNumber: 'cash-a1', name: 'B cashier', password: PW })
+    expect(created.login).toBe(`b${run}.cash-a1`)
+    expect(uname('cash_a1')).toBe(`a${run}.cash-a1`)
+    expect((await signIn(created.login)).res.statusCode).toBe(200)
+    expect((await signIn(uname('cash_a1'))).res.statusCode).toBe(200)
+
+    // Within one organization the number stays unique.
+    const [dup] = await owner`insert into users (organization_id, full_name) values (${ids.org_b!}, 'Duplicate in B') returning id`
+    await expect(createStaffLogin(deps, { organizationId: ids.org_b!, userId: dup!.id, staffNumber: 'CASH-A1', name: 'Dup', password: PW })).rejects.toMatchObject({
+      code: 'staff_number_taken',
+    })
+  })
+
+  it('a rejected new password does not count towards the lockout; a correct change clears the counter', async () => {
+    const victim = uname('cash_a2')
+    await owner`delete from auth.login_failure where user_id = (select id from auth."user" where username = ${victim})`
+    const { jar } = await signIn(victim)
+    for (let i = 0; i < 6; i++) {
+      const res = await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: PW, newPassword: 'short' } })
+      expect(res.statusCode).toBe(400)
+      expect(res.json().code).not.toBe('INVALID_PASSWORD')
+    }
+    expect(await failures(victim)).toBe(0)
+    expect((await signIn(victim)).res.statusCode).toBe(200) // not locked
+
+    await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: 'wrong once', newPassword: 'another long password 1' } })
+    expect(await failures(victim)).toBe(1)
+    const ok = await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: PW, newPassword: 'another long password 1' } })
+    expect(ok.statusCode).toBe(200)
+    expect(await failures(victim)).toBe(0)
+    // put the fixture password back
+    const { jar: j2 } = await signIn(victim, 'another long password 1')
+    expect((await call('POST', '/v1/auth/change-password', { jar: j2, body: { currentPassword: 'another long password 1', newPassword: PW } })).statusCode).toBe(200)
   })
 })

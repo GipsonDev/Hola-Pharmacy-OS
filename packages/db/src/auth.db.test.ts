@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import postgres from 'postgres'
 import { ensureApiLoginRole } from './roles.ts'
 import { withTenant } from './index.ts'
+import { breakGlassUnlockOwner } from './break-glass.ts'
 
 const url = process.env.DATABASE_URL
 if (!url) throw new Error('DATABASE_URL is required for database tests')
@@ -242,5 +243,32 @@ describe('re-review of Step 1.2 (N1, N2, N4)', () => {
       await owner.unsafe(`revoke "${me!.name}" from hola_member_dbtest`) // never leave a member of the owner role behind
     }
     await expect(ensureApiLoginRole(owner, u('hola_api_dbtest', 'pässwörd-long-enough'))).rejects.toThrow(/printable ASCII/)
+  })
+})
+
+describe('Owner break-glass (decided 2 Dec 2026)', () => {
+  const email = (org: 'a' | 'b') => `u-${ids[`auth_${org}`]}@staff.hola.invalid`
+
+  it('refuses accounts that are not Owners, and short reasons', async () => {
+    await expect(breakGlassUnlockOwner(owner, { login: email('a'), reason: 'Owner locked out, identity confirmed', operator: 'test' })).rejects.toThrow(/Owner accounts only/)
+    await expect(breakGlassUnlockOwner(owner, { login: email('a'), reason: 'short', operator: 'test' })).rejects.toThrow(/at least 10/)
+  })
+
+  it('clears an Owner\'s password, recovery and TOTP locks and logs who, when and why', async () => {
+    await owner`insert into role_assignments (organization_id, user_id, role) values (${ids.org_b!}, ${ids.user_b!}, 'Owner')`
+    const authB = ids.auth_b!
+    await owner`insert into auth.login_failure (user_id, failed_count, locked_until) values (${authB}, 5, now() + interval '15 minutes')`
+    await owner`insert into auth.mfa_recovery_failure (user_id, failed_count, locked_until) values (${authB}, 5, now() + interval '1 hour')`
+    const r = await breakGlassUnlockOwner(owner, { login: email('b'), reason: 'Owner locked out by repeated attempts, identity confirmed in person', operator: 'ops-test' })
+    expect(r.userId).toBe(ids.user_b)
+    expect(await owner`select 1 from auth.login_failure where user_id = ${authB}`).toHaveLength(0)
+    expect(await owner`select 1 from auth.mfa_recovery_failure where user_id = ${authB}`).toHaveLength(0)
+    const [log] = await owner`select reason, operator, database_role, organization_id from auth.break_glass_log where id = ${r.logId}`
+    expect(log).toMatchObject({ operator: 'ops-test', organization_id: ids.org_b })
+  })
+
+  it('the API role cannot read or change the break-glass log', async () => {
+    await expect(api`select * from auth.break_glass_log`).rejects.toThrow(/permission denied/)
+    await expect(api`delete from auth.break_glass_log`).rejects.toThrow(/permission denied/)
   })
 })

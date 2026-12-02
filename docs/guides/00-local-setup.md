@@ -83,6 +83,14 @@ pnpm db:roles   # reads DATABASE_URL (owner) and API_DATABASE_URL (API login) fr
 
 Then fill the sign-in settings in `.env` (see `.env.example`): `BETTER_AUTH_SECRET` (at least 32 random characters, never committed), `BETTER_AUTH_URL` and `AUTH_TRUSTED_ORIGINS`. The API refuses to start without `API_DATABASE_URL` and `BETTER_AUTH_SECRET`.
 
+Before creating staff logins, give the organization a login code (2–12 lowercase letters or digits, e.g. `hola`): logins are `<login code>.<staff number>`, so staff numbers only need to be unique within the organization.
+
+**Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):
+
+```bash
+pnpm db:break-glass --login hola.owner-001 --reason "Owner locked out by repeated attempts, identity confirmed in person"
+```
+
 In production, use a long random password for the API role, keep it and `BETTER_AUTH_SECRET` in the host's secret store, and run `pnpm db:roles` from the deployment, not from a laptop.
 
 ## 7. Fresh database

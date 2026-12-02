@@ -66,8 +66,10 @@ begin
      or not exists (select 1 from public.stock_batches where id = new.batch_id and organization_id = new.organization_id)
      or (new.actor_user_id is not null
          and not exists (select 1 from public.users where id = new.actor_user_id and organization_id = new.organization_id))
+     or (new.reverses_movement_id is not null
+         and not exists (select 1 from public.inventory_movements where id = new.reverses_movement_id and organization_id = new.organization_id))
   then
-    raise exception 'Movement refers to a location, batch or user of another organization'
+    raise exception 'Movement refers to a location, batch, user or movement of another organization'
       using errcode = 'insufficient_privilege';
   end if;
   insert into public.stock_balances (organization_id, location_id, batch_id, on_hand)
@@ -181,8 +183,26 @@ create table auth.mfa_recovery_failure (
 
 grant select, insert, update, delete on all tables in schema auth to hola_app;
 
+-- Owner break-glass (ADR 0004): run only by the database owner with `pnpm db:break-glass`.
+-- The API role cannot read or change this log.
+create table auth.break_glass_log (
+  id uuid primary key default gen_random_uuid(),
+  target_auth_user_id uuid not null references auth."user"(id),
+  user_id uuid not null,
+  organization_id uuid not null,
+  reason text not null check (length(trim(reason)) >= 10),
+  database_role text not null default current_user,
+  operator text not null,
+  created_at timestamptz not null default now()
+);
+revoke all on auth.break_glass_log from hola_app;
+
 -- ---------------------------------------------------------------- link to tenant users
 alter table users add column auth_user_id uuid unique references auth."user"(id) on delete set null;
+
+-- Staff numbers are unique per organization (ADR 0004): the stored login is
+-- "<login_code>.<staff number>", e.g. "hola.mlg-0042", so two organizations can use the same number.
+alter table organizations add column login_code text unique check (login_code ~ '^[a-z0-9]{2,12}$');
 
 -- ---------------------------------------------------------------- login context
 -- Returns only what the API needs to pick the tenant: no names, no roles, no other rows.

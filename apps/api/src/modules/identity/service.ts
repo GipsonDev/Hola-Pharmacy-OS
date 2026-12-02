@@ -2,7 +2,7 @@ import { symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto'
 import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
 import { createOTP } from '@better-auth/utils/otp'
 import { canUnlockUser } from '@hola/rules'
-import { MIN_PASSWORD_LENGTH, USERNAME_PATTERN, type Auth } from './auth.ts'
+import { loginFor, MIN_PASSWORD_LENGTH, STAFF_NUMBER_PATTERN, type Auth } from './auth.ts'
 import type { AuthAudit } from './audit.ts'
 import type { Caller } from './caller.ts'
 import type { IdentityRepository } from './repository.ts'
@@ -26,20 +26,26 @@ type Deps = { auth: Auth; repo: IdentityRepository; audit: AuthAudit; breachedPa
  */
 export async function createStaffLogin(
   deps: Deps,
-  input: { organizationId: string; userId: string; username: string; name: string; password: string; email?: string },
-): Promise<{ authUserId: string }> {
-  const username = input.username.toLowerCase()
-  if (!USERNAME_PATTERN.test(username)) throw new IdentityError(400, 'invalid_username', 'Staff number must be 3–30 letters, digits or hyphens')
+  input: { organizationId: string; userId: string; staffNumber: string; name: string; password: string; email?: string },
+): Promise<{ authUserId: string; login: string }> {
+  const staffNumber = input.staffNumber.toLowerCase()
+  if (!STAFF_NUMBER_PATTERN.test(staffNumber)) throw new IdentityError(400, 'invalid_staff_number', 'Staff number must be 3–30 letters, digits or hyphens')
   if (input.password.length < MIN_PASSWORD_LENGTH) throw new IdentityError(400, 'password_too_short', `Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
   if (deps.breachedPasswordCheck && (await isPasswordCompromised(input.password)))
     throw new IdentityError(400, 'password_compromised', 'This password appears in known data breaches; choose another')
   if (!(await deps.repo.tenantUserExistsUnlinked(input.organizationId, input.userId)))
     throw new IdentityError(404, 'user_not_found', 'No unlinked user with this id in the organization')
+  const code = await deps.repo.organizationLoginCode(input.organizationId)
+  if (!code) throw new IdentityError(409, 'organization_login_code_missing', 'Set the organization login code before creating logins')
+  // Staff numbers are unique per organization: the stored login carries the organization's code.
+  const login = loginFor(code, staffNumber)
 
   const ctx = await deps.auth.$context
+  if (await deps.repo.findAuthUser({ username: login }))
+    throw new IdentityError(409, 'staff_number_taken', 'This staff number is already used in your organization')
   // Staff without email get a placeholder that is never mailed (ADR 0004 §1, answer 4).
-  const email = (input.email ?? `staff-${username}@staff.hola.invalid`).toLowerCase()
-  const user = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true, username, displayUsername: input.username } as never, { method: 'admin' })
+  const email = (input.email ?? `staff-${login}@staff.hola.invalid`).toLowerCase()
+  const user = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true, username: login, displayUsername: input.staffNumber } as never, { method: 'admin' })
   try {
     await ctx.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: await ctx.password.hash(input.password) })
     if (!(await deps.repo.linkAuthUser(input.organizationId, input.userId, user.id))) throw new IdentityError(409, 'already_linked', 'User already has a login')
@@ -48,7 +54,7 @@ export async function createStaffLogin(
     throw e
   }
   deps.audit.record({ action: 'auth.login.created', authUserId: user.id, userId: input.userId, organizationId: input.organizationId })
-  return { authUserId: user.id }
+  return { authUserId: user.id, login }
 }
 
 /** Owner/GM clears another user's password lockout (ADR 0004 condition d). */

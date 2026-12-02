@@ -100,3 +100,15 @@ export const mfaRecoveryFailure = auth.table('mfa_recovery_failure', {
   lockedUntil: ts('locked_until'),
   lastFailedAt: ts('last_failed_at').notNull().defaultNow(),
 })
+
+/** Ours: Owner break-glass log, written only by `pnpm db:break-glass` (the API role has no access). */
+export const breakGlassLog = auth.table('break_glass_log', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  targetAuthUserId: uuid('target_auth_user_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  organizationId: uuid('organization_id').notNull(),
+  reason: text('reason').notNull(),
+  databaseRole: text('database_role').notNull(),
+  operator: text('operator').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+})

@@ -8,6 +8,8 @@ export const organizations = pgTable('organizations', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0002: staff logins are "<loginCode>.<staff number>"
+  loginCode: text('login_code').unique(),
 })
 
 export const premises = pgTable('premises', {

@@ -65,6 +65,24 @@ export function identityRepository(sql: Sql) {
       return rows.length === 0 ? null : (rows[0]!.failed_count as number)
     },
 
+    /**
+     * Gives back an attempt reserved by reserveAttempt() when the password was never actually
+     * checked (e.g. the new password was rejected first). If that attempt was the one that set
+     * the lock, the lock goes too.
+     */
+    async releaseAttempt(authUserId: string): Promise<void> {
+      await sql`
+        update auth.login_failure set
+          locked_until = case when failed_count = ${LOCKOUT_THRESHOLD} then null else locked_until end,
+          failed_count = greatest(failed_count - 1, 0)
+        where user_id = ${authUserId}`
+    },
+
+    async organizationLoginCode(organizationId: string): Promise<string | null> {
+      const [row] = await withTenant(sql, organizationId, (tx) => tx`select login_code from organizations where id = ${organizationId}`)
+      return (row?.login_code as string | null | undefined) ?? null
+    },
+
     async failureState(authUserId: string): Promise<{ count: number; locked: boolean } | null> {
       const [row] = await sql`select failed_count, coalesce(locked_until > now(), false) as locked from auth.login_failure where user_id = ${authUserId}`
       return row ? { count: row.failed_count as number, locked: row.locked as boolean } : null

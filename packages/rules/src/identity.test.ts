@@ -39,9 +39,13 @@ describe('unlocking a locked account (ADR 0004 condition d)', () => {
     expect(canUnlockUser(owner, cashierB)).toBe(true)
     expect(canUnlockUser(owner, sysadmin)).toBe(true)
   })
+  it('only an Owner unlocks a Superintendent / PIC, even at the General Manager\'s own premises', () => {
+    expect(canUnlockUser(gmA, picA)).toBe(false)
+    expect(canUnlockUser(owner, picA)).toBe(true)
+    expect(canUnlockUser(gmA, staff('cash-pic', { role: 'Cashier', premisesId: 'A' }, { role: 'Superintendent / PIC', premisesId: 'A' }))).toBe(false)
+  })
   it('a General Manager unlocks staff whose every premises is one of theirs (AC-02 scoping)', () => {
     expect(canUnlockUser(gmA, cashierA)).toBe(true)
-    expect(canUnlockUser(gmA, picA)).toBe(true)
     expect(canUnlockUser(gmA, cashierB)).toBe(false)
     expect(canUnlockUser(gmA, cashierAB)).toBe(false)
   })

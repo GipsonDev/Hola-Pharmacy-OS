@@ -28,8 +28,14 @@ export const AUTH_BASE_PATH = '/v1/auth'
 export const SESSION_IDLE_SECONDS = 60 * 60
 export const SESSION_MAX_HOURS = 12
 export const MIN_PASSWORD_LENGTH = 10
-/** Staff numbers: letters, digits and hyphens, 3–30 characters (e.g. mlg-0042). */
-export const USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{2,29}$/i
+/** Staff numbers: letters, digits and hyphens, 3–30 characters (e.g. mlg-0042), unique per organization. */
+export const STAFF_NUMBER_PATTERN = /^[a-z0-9][a-z0-9-]{2,29}$/i
+/**
+ * Stored login: "<organization login code>.<staff number>" (e.g. hola.mlg-0042), so staff numbers
+ * only need to be unique within an organization (ADR 0004, decided 2 Dec 2026).
+ */
+export const LOGIN_PATTERN = /^[a-z0-9]{2,12}\.[a-z0-9][a-z0-9-]{2,29}$/i
+export const loginFor = (organizationLoginCode: string, staffNumber: string) => `${organizationLoginCode}.${staffNumber}`.toLowerCase()
 
 const SIGN_IN_PATHS = new Set(['/sign-in/username', '/sign-in/email'])
 const MFA_VERIFY_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify-backup-code'])
@@ -43,6 +49,8 @@ const MFA_VERIFY_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify
  * towards the same account lockout as sign-in (review of Step 1.2, N3).
  */
 const PASSWORD_CHECK_PATHS = new Set(['/change-password', '/two-factor/enable'])
+/** Marks a request whose attempt the before hook reserved (the after hook gets the same context). */
+const RESERVED = Symbol('hola.lockoutAttemptReserved')
 // Not exposed: '/two-factor/get-totp-uri' and '/two-factor/generate-backup-codes' hand out the
 // TOTP secret or new codes to anyone with an open session and the password. The URI and the
 // backup codes are given once, at enrolment ('/two-factor/enable').
@@ -154,10 +162,13 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
           audit.record({ action: tooOld ? 'auth.session.expired_absolute' : 'auth.session.revoked_inactive', authUserId: current.user.id })
           throw APIError.from('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in required' })
         }
-        if (PASSWORD_CHECK_PATHS.has(ctx.path) && (await repo.reserveAttempt(current.user.id)) === null) {
-          await burnPasswordCheck(ctx.body)
-          audit.record({ action: 'auth.sign_in.refused_locked', authUserId: current.user.id, detail: { path: ctx.path } })
-          throw APIError.from('BAD_REQUEST', { code: 'INVALID_PASSWORD', message: 'Invalid password' }) // same answer as a wrong password
+        if (PASSWORD_CHECK_PATHS.has(ctx.path)) {
+          if ((await repo.reserveAttempt(current.user.id)) === null) {
+            await burnPasswordCheck(ctx.body)
+            audit.record({ action: 'auth.sign_in.refused_locked', authUserId: current.user.id, detail: { path: ctx.path } })
+            throw APIError.from('BAD_REQUEST', { code: 'INVALID_PASSWORD', message: 'Invalid password' }) // same answer as a wrong password
+          }
+          ;(ctx.context as Record<symbol, unknown>)[RESERVED] = true // only a reserved attempt may be released
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
@@ -182,7 +193,12 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
           const current = await getSessionFromCtx(ctx).catch(() => null)
           if (!current) return
           if (isApiError(returned)) {
-            if (returned.body?.code !== 'INVALID_PASSWORD') return
+            if (returned.body?.code !== 'INVALID_PASSWORD') {
+              // Rejected before the current password was checked (new password too short or breached,
+              // MFA already enabled…): this attempt must not count towards the lockout.
+              if ((ctx.context as Record<symbol, unknown>)[RESERVED]) await repo.releaseAttempt(current.user.id)
+              return
+            }
             audit.record({ action: 'auth.sign_in.failure', authUserId: current.user.id, detail: { path: ctx.path } })
             const state = await repo.failureState(current.user.id)
             if (state && state.locked && state.count === LOCKOUT_THRESHOLD) audit.record({ action: 'auth.lockout', authUserId: current.user.id })
@@ -199,7 +215,7 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
       }),
     },
     plugins: [
-      username({ minUsernameLength: 3, maxUsernameLength: 30, usernameValidator: (u) => USERNAME_PATTERN.test(u), immutableUsername: true }),
+      username({ minUsernameLength: 6, maxUsernameLength: 43, usernameValidator: (u) => LOGIN_PATTERN.test(u), immutableUsername: true }),
       twoFactor({ issuer: 'Hola Pharmacy OS' }),
       ...(config.breachedPasswordCheck ? [haveIBeenPwned()] : []),
     ],

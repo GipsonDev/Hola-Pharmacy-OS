@@ -17,6 +17,7 @@
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @hola/db migrate",
     "db:roles": "pnpm --filter @hola/db roles",
+    "db:break-glass": "pnpm --filter @hola/db break-glass",
     "check": "pnpm typecheck && pnpm test"
   },
   "devDependencies": {
