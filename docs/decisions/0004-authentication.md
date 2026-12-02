@@ -1,6 +1,6 @@
 # 0004 — Authentication
 
-Status: **Proposed**, 2 Dec 2026 · awaiting approval before Phase 1 Step 1.2
+Status: **Proposed**, 2 Dec 2026 · open questions answered (see the end); awaiting approval before Phase 1 Step 1.2
 
 ## Requirements (from the spec)
 
@@ -49,12 +49,12 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 | Identity tables | Better Auth's `user`, `session`, `account`, `verification`, `twoFactor`, `rateLimit` in a separate `auth` schema, snake_case names via `modelName`/`fields`; SQL from `npx auth generate --output` committed as a new migration | ADR 0002 (SQL-first); sign-in happens before the tenant is known, so these tables are **not** under row-level security |
 | Link to tenants | New column `users.auth_user_id` (unique) links the tenant-scoped `users` row to the login identity. One identity belongs to one organization in Release 1. | Keeps `users`, roles and credentials under RLS |
 | IDs | `advanced.database.generateId` returns our `uuidv7()` | Same ID scheme as the rest of the system |
-| Sign-in | Back office: email + password. Cashiers and staff without email: **username** (staff number) + password via the `username` plugin, with an internal placeholder email that is never mailed. Password reset for them is done by a manager. | `users.email` is optional; staff may not have email |
+| Sign-in | Back office: email + password. Cashiers and staff without email: **staff number** + password via the `username` plugin, with an internal placeholder email that is never mailed. A manager resets their passwords; no SMS. | `users.email` is optional; no SMS provider or staff phone numbers needed |
 | Password hashing | **Argon2id** via `@node-rs/argon2` (documented `password.hash/verify` override) | OWASP's first choice; replaces scrypt |
 | Password rules | Minimum 10 characters, no composition rules, `haveIBeenPwned` check on set/change (sends only a 5-character hash prefix) | NIST-style; blocks known-breached passwords |
 | Lockout | Our `hooks.before` on sign-in: after 5 failed passwords for an account, lock it for 15 minutes and audit it; per-IP rate limit stays on, stored in the database | Better Auth has none for passwords |
-| MFA | TOTP + backup codes, **required** for Owner, General Manager and System Administrator: until they enrol, their session can only reach the enrolment screen (our hook, since the plugin is opt-in) | R1 |
-| Sessions | Database sessions; back office expires after 12 hours, sliding (`updateAge` 1 hour); `session.cookieCache` **off** | R2: revocation takes effect on the next request |
+| MFA | TOTP + backup codes at sign-in, **required** for Owner, General Manager, System Administrator and Superintendent / PIC: until they enrol, their session can only reach the enrolment screen (our hook, since the plugin is opt-in) | R1 |
+| Sessions | Database sessions; `session.cookieCache` **off**. Back office: ends after **1 hour idle** (`expiresIn` 1 hour, sliding with `updateAge` 5 minutes) and after **12 hours** at most (our hook compares the session's creation time, since Better Auth has no absolute cap). POS: ends at sign-out or shift close, 12 hours at most. | R2: revocation takes effect on the next request; shared office PCs do not stay signed in |
 | Suspension | Suspending a user (our `users.status`) calls `revokeUserSessions` and revokes their offline grants | R2 |
 | Cookies and CSRF | `HttpOnly`, `Secure`, `SameSite=Strict` session cookie; Origin check on every state-changing request; `trustedOrigins` lists the back office and POS origins only | R8 |
 | Audit | `hooks.after` and `databaseHooks` write sign-in, failed sign-in, sign-out, MFA enrol/verify, lockout and revocation events to the audit service, with no passwords, codes or tokens in them | R9 |
@@ -71,9 +71,9 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 ### 3. Offline login: offline grants (ours)
 
 1. While online, after a cashier signs in on an enrolled terminal, the server issues an **offline grant**: a server-signed token naming the user, the terminal, the premises, the allowed offline operations (ordinary sales only, within limits, spec §11.3) and an expiry. It is valid only on that terminal.
-2. The cashier sets a **6-digit offline PIN** on that terminal. The terminal stores only a slow hash of it (PBKDF2 via WebCrypto, high iteration count), bound to the grant. Five wrong PINs wipe the grant on that terminal.
+2. The cashier sets a **6-digit offline PIN** on that terminal. The terminal stores only a slow hash of it (PBKDF2 via WebCrypto, high iteration count), bound to the grant. Five wrong PINs wipe the grant on that terminal. The PIN stops colleagues using each other's grants at the counter; it does not stop someone who copies the device's storage, which is why the server-side controls in point 5 matter.
 3. Offline, the cashier unlocks with the PIN; each event records the user, terminal and grant id.
-4. **Expiry:** 24 hours from issue, renewed whenever the terminal is online. This is shorter than the 72-hour offline target (ADR 0013) on purpose, see the open questions.
+4. **Expiry:** **72 hours** from issue, renewed whenever the terminal is online, matching the 72-hour offline target (ADR 0013). A grant only lets someone record ordinary sales on that one enrolled terminal, and those sales reach the server only through sync, where events from a revoked terminal or user go to review. A longer grant therefore adds little central risk, and it keeps a branch selling through a multi-day outage.
 5. **Revocation (AC-20):** suspending the user or revoking the terminal revokes their grants on the server. At the next reconnect the terminal learns of it and deletes the grant, so no further offline sales by that user are possible. On sync, the server treats events signed with a grant revoked before the event's sequence position as `review_required`, never silently discards them (non-negotiable 11).
 6. Offline mode never allows sign-in for a user who has no grant on that terminal, and never changes roles, prices or permissions (AC-20).
 
@@ -84,6 +84,7 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 - Reading the organization or premises from request bodies or URLs.
 - Session caches that delay revocation.
 - Offline sign-in on a terminal that has not been enrolled, or by a user who has never signed in online on it.
+- SMS sign-in or SMS password reset in Release 1.
 
 ## Consequences
 
@@ -93,12 +94,14 @@ Not considered further: **Lucia** and its `oslo` helpers are deprecated on npm. 
 - Better Auth is pinned to a minor version and upgraded deliberately: 1.8 is in beta, and every upgrade must re-run the auth tests.
 - Phase 5 Step 5.4 implements the offline grants from section 3.
 
-## Open questions for approval
+## Answers to the open questions (2 Dec 2026)
 
-1. **MFA roles:** Owner, General Manager and System Administrator required. Also require it for **Superintendent / PIC**, who approves rule versions and restricted dispensing?
-2. **Session length:** 12 hours sliding for the back office. Would you prefer a shorter idle timeout on shared office PCs?
-3. **Offline grant lifetime:** 24 hours proposed. The 72-hour offline target (ADR 0013) would need 72-hour grants, which means a stolen terminal plus a guessed PIN works for longer. Choose 24 h, 72 h, or 24 h with an owner-approved extension during a known outage.
-4. **Cashier sign-in:** staff number + password, with a manager resetting passwords (no email). Alternatively phone number + password, with SMS reset (the `phone-number` plugin), which needs an SMS provider.
+The decisions above already include these answers.
+
+1. **MFA roles:** Owner, General Manager, System Administrator **and Superintendent / PIC**. The PIC approves rule versions, which decide what every premises may sell, and restricted dispensing, so a taken-over PIC account is a regulatory problem. MFA is asked at sign-in, not at each approval, so the counter is not slowed down.
+2. **Session length:** back office **1 hour idle, 12 hours at most**. A 12-hour sliding session would have meant 12 hours idle on a shared office PC. POS sessions end at sign-out or shift close, 12 hours at most.
+3. **Offline grant lifetime:** **72 hours**, matching the offline target. The first draft proposed 24 hours; on review, a grant only allows ordinary sales on one enrolled terminal and every event is checked on sync, so the shorter lifetime bought little safety at the cost of stopping sales in a long outage.
+4. **Cashier sign-in:** **staff number + password**, with a manager resetting passwords. No SMS provider, no cost per message, and no staff phone numbers stored.
 5. **Spike before building:** Step 1.2 starts by confirming in code that the `username` plugin works with a placeholder email, and that the Drizzle adapter works with our `postgres` driver. If either fails, this ADR is updated before the rest of the build.
 
 ## Sources
