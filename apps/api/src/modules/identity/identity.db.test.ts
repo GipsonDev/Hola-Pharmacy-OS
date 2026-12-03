@@ -589,3 +589,25 @@ describe('fourth review of Step 1.2', () => {
     expect(n!.n).toBe(1) // no orphan identity
   })
 })
+
+describe('Step 1.3 review run: the race path of two logins for one staff number', () => {
+  it('when Better Auth\'s own "already taken" check fires, the loser still gets a clean 409', async () => {
+    const identity = app.identity!
+    const deps = { auth: identity.auth, repo: identity.repo, audit: identity.audit, breachedPasswordCheck: false }
+    // Force the race path: the identity exists in the auth tables, but our pre-check is bypassed by
+    // making findAuthUser miss it once (as if the other request had not committed yet).
+    const [u] = await owner`insert into users (organization_id, full_name) values (${ids.org_a!}, 'Race path') returning id`
+    const login = `a${run}.racepath-${run}`
+    const ctx = await identity.auth.$context
+    await ctx.internalAdapter.createUser({ email: `${login}@staff.hola.invalid`, name: 'first', emailVerified: true, username: login } as never, { method: 'admin' })
+    const original = identity.repo.findAuthUser
+    identity.repo.findAuthUser = async () => null
+    try {
+      await expect(
+        createStaffLogin(deps, { organizationId: ids.org_a!, userId: u!.id, staffNumber: `racepath-${run}`, name: 'second', password: PW }),
+      ).rejects.toMatchObject({ status: 409, code: 'login_taken' })
+    } finally {
+      identity.repo.findAuthUser = original
+    }
+  })
+})

@@ -35,7 +35,14 @@ export function postgresSyncStore(sql: Sql): SyncStore {
             select outcome, (terminal_id = ${e.terminalId} and sequence = ${e.sequence} and payload = ${json(e.payload)}::jsonb) as same
             from offline_sync_events where organization_id = ${e.organizationId} and event_id = ${e.eventId}`
           if (stored!.same === true) return { outcome: parse<SyncOutcome>(stored!.outcome), duplicate: true }
-          await tx`
+          // A retry of the same conflicting event gets the same answer and adds no second review item
+          // (the per-terminal lock above makes this check race-free for one terminal).
+          const [already] = await tx`
+            select 1 from offline_sync_conflicts
+            where organization_id = ${e.organizationId} and event_id = ${e.eventId} and terminal_id = ${e.terminalId}
+              and sequence = ${e.sequence} and payload = ${json(e.payload)}::jsonb
+            limit 1`
+          if (!already) await tx`
             insert into offline_sync_conflicts (organization_id, event_id, terminal_id, sequence, payload, reason, synced_by_user_id)
             values (${e.organizationId}, ${e.eventId}, ${e.terminalId}, ${e.sequence}, ${json(e.payload)}::jsonb, ${EVENT_ID_REUSED}, ${e.syncedByUserId})`
           return { outcome: { status: 'review_required', reasons: [EVENT_ID_REUSED] }, duplicate: false }

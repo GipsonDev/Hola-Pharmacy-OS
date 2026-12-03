@@ -270,6 +270,11 @@ describe('review of Step 1.3: what the server trusts from the event', () => {
     expect(kept!.n).toBe(1)
     const [row] = await owner`select sequence, outcome->>'status' as status from offline_sync_events where event_id = ${original.eventId}`
     expect(row).toEqual({ sequence: '1', status: first!.outcome.status }) // the original is untouched
+    // Retrying the same conflicting event: same answer, no second review item.
+    const [retry] = await sync(cashier, t.token, [impostor])
+    expect(retry).toMatchObject({ duplicate: false, outcome: { status: 'review_required', reasons: [EVENT_ID_REUSED] } })
+    const [still] = await owner`select count(*)::int as n from offline_sync_conflicts where event_id = ${original.eventId}`
+    expect(still!.n).toBe(1)
     // The same event again is still a true duplicate.
     expect((await sync(cashier, t.token, [original]))[0]).toMatchObject({ duplicate: true })
   })
@@ -291,7 +296,11 @@ describe('review of Step 1.3: what the server trusts from the event', () => {
     const t = await fresh()
     const [a] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 1, occurredAt: new Date(Date.now() - 30_000) })])
     expect(a!.outcome.status).toBe('accepted')
-    const [b] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 2, occurredAt: new Date(Date.now() - 120_000) })])
+    // A small step back (clock correction) is tolerated…
+    const [small] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 2, occurredAt: new Date(Date.now() - 120_000) })])
+    expect(small!.outcome.status).toBe('accepted')
+    // …but going back more than the 5-minute tolerance is reviewed.
+    const [b] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 3, occurredAt: new Date(Date.now() - 20 * 60_000) })])
     expect(b!.outcome.reasons).toContain(OCCURRED_OUT_OF_ORDER)
   })
 })

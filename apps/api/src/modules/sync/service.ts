@@ -54,7 +54,8 @@ export function decideSale(event: SaleCommittedV1, ctx: SaleContext, seq: Sequen
   const occurred = new Date(event.occurredAt).getTime()
   if (occurred > ctx.now.getTime() + CLOCK_SKEW_MS) review.push(OCCURRED_IN_FUTURE)
   if (ctx.terminalEnrolledAt && occurred < new Date(ctx.terminalEnrolledAt).getTime() - CLOCK_SKEW_MS) review.push(OCCURRED_BEFORE_ENROLMENT)
-  if (seq.latestEarlierOccurredAt && occurred < new Date(seq.latestEarlierOccurredAt).getTime()) review.push(OCCURRED_OUT_OF_ORDER)
+  // Same tolerance as above, so a terminal clock corrected backwards (NTP) does not flood the review queue.
+  if (seq.latestEarlierOccurredAt && occurred < new Date(seq.latestEarlierOccurredAt).getTime() - CLOCK_SKEW_MS) review.push(OCCURRED_OUT_OF_ORDER)
   if (seq.sequenceReused) review.push(SEQUENCE_REUSED)
   else if (event.sequence > seq.lastSequence + 1)
     exceptions.push(`Sequence gap on ${event.terminalId}: expected ${seq.lastSequence + 1}, received ${event.sequence}`)
