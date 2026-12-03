@@ -12,7 +12,7 @@ import { createStaffLogin } from '../identity/service.ts'
 import { parseTerminalKeys } from '../terminals/tokens.ts'
 import { syncCallerFromRequest } from './caller.ts'
 import { postgresSyncStore } from './repository.ts'
-import { SEQUENCE_REUSED } from './service.ts'
+import { EVENT_ID_REUSED, OCCURRED_BEFORE_ENROLMENT, OCCURRED_IN_FUTURE, OCCURRED_OUT_OF_ORDER, SEQUENCE_REUSED } from './service.ts'
 import { client, PW, type Jar } from '../../test-support/http.ts'
 
 const url = process.env.DATABASE_URL
@@ -104,6 +104,8 @@ beforeAll(async () => {
       values (${ids[`org_${org}`]!}, ${u!.id}, ${role}, ${prem ? ids[`prem_${prem}`]! : null}, '2026-01-01')`
     ids[`user_${k}`] = u!.id
   }
+  // The status history records the server time of creation (0007); backdate it for the fixtures.
+  await owner`update user_status_changes set changed_at = ${past.toISOString()}::timestamptz where user_id in (select id from users where organization_id = ${ids.org_a!} or organization_id = ${ids.org_b!})`
   // A verified credential for the PIC at a1 (premises gate).
   await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry)
     values (${ids.org_a!}, ${ids.user_pic_a1!}, ${ids.prem_a1!}, 'Pharmacist', 'DEMO-0001', 'Fictional council (demo)', 'Verified', '2030-12-31')`
@@ -224,6 +226,8 @@ describe('the actor rule (decided 3 Dec 2026)', () => {
 
   it('reviews a sale made while the actor was suspended; a later suspension has no effect', async () => {
     const t = await fresh()
+    // These sales happened yesterday: the terminal must have been enrolled before that (test fixture).
+    await owner`update terminals set enrolled_at = now() - interval '30 days' where id = ${t.terminalId}`
     const yesterday = new Date(Date.now() - DAY)
     const [whileSuspended, beforeSuspension] = await sync(cashier, t.token, [
       sale({ terminalId: t.terminalId, sequence: 1, actor: ids.user_susp_before, occurredAt: yesterday }),
@@ -251,5 +255,43 @@ describe('decided outcomes never change', () => {
     await expect(
       withTenant(api, ids.org_a!, (tx) => tx`update offline_sync_events set status = 'rejected', outcome = '{}'::jsonb where event_id = ${event.eventId}`),
     ).rejects.toThrow(/decided once/)
+  })
+})
+
+describe('review of Step 1.3: what the server trusts from the event', () => {
+  it('an event id reused by a DIFFERENT event is kept as a conflict and reviewed, never answered as a duplicate', async () => {
+    const t = await fresh()
+    const original = sale({ terminalId: t.terminalId, sequence: 1 })
+    const [first] = await sync(cashier, t.token, [original])
+    const impostor = { ...sale({ terminalId: t.terminalId, sequence: 2 }), eventId: original.eventId, total: 3000, lines: [{ ...original.lines[0]!, packQuantity: 1 }], tenders: [{ method: 'Cash', amount: 3000, claimedReference: null }] }
+    const [clash] = await sync(cashier, t.token, [impostor])
+    expect(clash).toMatchObject({ duplicate: false, outcome: { status: 'review_required', reasons: [EVENT_ID_REUSED] } })
+    const [kept] = await owner`select count(*)::int as n from offline_sync_conflicts where event_id = ${original.eventId} and sequence = 2`
+    expect(kept!.n).toBe(1)
+    const [row] = await owner`select sequence, outcome->>'status' as status from offline_sync_events where event_id = ${original.eventId}`
+    expect(row).toEqual({ sequence: '1', status: first!.outcome.status }) // the original is untouched
+    // The same event again is still a true duplicate.
+    expect((await sync(cashier, t.token, [original]))[0]).toMatchObject({ duplicate: true })
+  })
+
+  it('reviews a sale dated in the future', async () => {
+    const t = await fresh()
+    const [r] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 1, occurredAt: new Date(Date.now() + 3_600_000) })])
+    expect(r!.outcome).toMatchObject({ status: 'review_required' })
+    expect(r!.outcome.reasons).toContain(OCCURRED_IN_FUTURE)
+  })
+
+  it('reviews a sale dated before the terminal was enrolled (backdating to dodge a suspension)', async () => {
+    const t = await fresh()
+    const [r] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 1, occurredAt: new Date(Date.now() - DAY) })])
+    expect(r!.outcome.reasons).toContain(OCCURRED_BEFORE_ENROLMENT)
+  })
+
+  it('reviews a sale whose time goes backwards against an earlier sequence', async () => {
+    const t = await fresh()
+    const [a] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 1, occurredAt: new Date(Date.now() - 30_000) })])
+    expect(a!.outcome.status).toBe('accepted')
+    const [b] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 2, occurredAt: new Date(Date.now() - 120_000) })])
+    expect(b!.outcome.reasons).toContain(OCCURRED_OUT_OF_ORDER)
   })
 })

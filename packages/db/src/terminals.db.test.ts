@@ -193,3 +193,16 @@ describe('migration 0005: enrolment codes and user status history', () => {
     expect(await withTenant(api, ids.org_b!, (tx) => tx`select 1 from user_status_changes where user_id = ${u!.id}`)).toHaveLength(0) // AC-01
   })
 })
+
+describe('migration 0007', () => {
+  it('a new user\'s status history starts at the server time, whatever created_at says', async () => {
+    const [u] = await owner`insert into users (organization_id, full_name, created_at) values (${ids.org_a!}, 'Backdated', now() - interval '30 days') returning id`
+    const [h] = await owner`select changed_at > now() - interval '1 minute' as recent from user_status_changes where user_id = ${u!.id}`
+    expect(h!.recent).toBe(true)
+  })
+
+  it('reused-id conflicts are kept and cannot be changed by the API role', async () => {
+    const grants = await owner`select privilege_type from information_schema.role_table_grants where grantee = 'hola_app' and table_name = 'offline_sync_conflicts' order by 1`
+    expect(grants.map((g) => g.privilege_type)).toEqual(['INSERT', 'SELECT'])
+  })
+})

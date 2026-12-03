@@ -19,6 +19,7 @@ export function syncCallerFromRequest(sql: Sql) {
       userId: c.userId,
       terminalId: c.terminal.id,
       terminalPremisesId: c.terminal.premisesId,
+      terminalEnrolledAt: await loaders.terminalEnrolledAt(org, c.terminal.id),
       loadPremises: (premisesId) => loaders.premises(org, premisesId),
       loadCredentials: (premisesId) => loaders.credentials(org, premisesId),
       loadActor: (actorUserId, occurredAt) => loaders.actor(org, actorUserId, occurredAt),

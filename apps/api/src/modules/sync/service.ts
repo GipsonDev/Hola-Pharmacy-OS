@@ -12,6 +12,12 @@ export type SyncOutcome =
   | { status: 'review_required'; reasons: string[] }
 
 export const SEQUENCE_REUSED = 'sequence reused (terminal data reset?)'
+export const EVENT_ID_REUSED = 'event id reused with different content'
+export const OCCURRED_IN_FUTURE = 'occurredAt is in the future'
+export const OCCURRED_BEFORE_ENROLMENT = 'occurredAt is before the terminal was enrolled'
+export const OCCURRED_OUT_OF_ORDER = 'occurredAt is earlier than a lower-sequence event of this terminal'
+/** Clock tolerance between a terminal and the server. */
+export const CLOCK_SKEW_MS = 5 * 60_000
 
 /** Everything the server knows when it re-checks a sale; nothing here comes from the event itself. */
 export type SaleContext = {
@@ -19,6 +25,8 @@ export type SaleContext = {
   /** The authenticated terminal and its premises. */
   terminalId: string
   terminalPremisesId: string
+  /** When the terminal was enrolled (ISO); a sale cannot have happened before. */
+  terminalEnrolledAt: string | null
   /** The signed-in user who sent the batch. */
   syncedByUserId: string
   premises: Premises | undefined
@@ -41,6 +49,12 @@ export function decideSale(event: SaleCommittedV1, ctx: SaleContext, seq: Sequen
   const review: string[] = []
   const exceptions: string[] = []
   if (actor.result === 'review_required') review.push(actor.reason)
+
+  // occurredAt comes from the terminal: it decides the actor rule, so it must be plausible.
+  const occurred = new Date(event.occurredAt).getTime()
+  if (occurred > ctx.now.getTime() + CLOCK_SKEW_MS) review.push(OCCURRED_IN_FUTURE)
+  if (ctx.terminalEnrolledAt && occurred < new Date(ctx.terminalEnrolledAt).getTime() - CLOCK_SKEW_MS) review.push(OCCURRED_BEFORE_ENROLMENT)
+  if (seq.latestEarlierOccurredAt && occurred < new Date(seq.latestEarlierOccurredAt).getTime()) review.push(OCCURRED_OUT_OF_ORDER)
   if (seq.sequenceReused) review.push(SEQUENCE_REUSED)
   else if (event.sequence > seq.lastSequence + 1)
     exceptions.push(`Sequence gap on ${event.terminalId}: expected ${seq.lastSequence + 1}, received ${event.sequence}`)

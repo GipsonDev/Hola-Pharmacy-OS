@@ -15,6 +15,8 @@ export type SyncCaller = {
   userId: string
   terminalId: string
   terminalPremisesId: string
+  /** ISO time the terminal was enrolled. */
+  terminalEnrolledAt: string | null
   loadPremises(premisesId: string): Promise<Premises | undefined>
   loadCredentials(premisesId: string): Promise<ProfessionalCredential[]>
   loadActor(actorUserId: string, occurredAt: string): Promise<ActorFacts>
@@ -47,6 +49,8 @@ export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { 
       const ids = parsed.success && UUID_PATTERN.test(parsed.data.premisesId) && UUID_PATTERN.test(parsed.data.actorUserId)
       if (!parsed.success || !ids) {
         // Not recordable as given; the terminal keeps it and shows it as rejected (never silently dropped).
+        // Logged without its content, so it can be traced.
+        req.log.warn({ sync: { reason: 'invalid_event', terminalId: caller.terminalId, organizationId: caller.organizationId } }, 'sync event rejected as invalid')
         results.push({ eventId: (raw as { eventId?: string })?.eventId ?? null, outcome: { status: 'rejected', reasons: ['Invalid event schema'] } })
         continue
       }
@@ -57,6 +61,7 @@ export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { 
           organizationId: caller.organizationId,
           terminalId: caller.terminalId,
           terminalPremisesId: caller.terminalPremisesId,
+          terminalEnrolledAt: caller.terminalEnrolledAt,
           syncedByUserId: caller.userId,
           // Loaded for the terminal's premises: the event's own premises claim is checked, not trusted.
           premises: await caller.loadPremises(caller.terminalPremisesId),

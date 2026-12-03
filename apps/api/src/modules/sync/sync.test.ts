@@ -28,6 +28,7 @@ function setup(overrides: Partial<Premises> = {}) {
     userId: U1,
     terminalId: T01,
     terminalPremisesId: MLG,
+    terminalEnrolledAt: '2026-01-01T00:00:00.000Z',
     loadPremises: async () => ({ ...premises, ...overrides }),
     loadCredentials: async () => [{ premisesId: MLG, status: 'Verified', expiry: '2030-01-01' }],
     loadActor: async () => ({
