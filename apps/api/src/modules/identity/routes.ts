@@ -6,7 +6,7 @@ import { drizzleDb, type Sql } from '@hola/db'
 import { rolesAtPremises } from '@hola/rules'
 import { AUTH_BASE_PATH, createAuth, type Auth, type AuthConfig } from './auth.ts'
 import { logAuthAudit, type AuthAudit } from './audit.ts'
-import { callerOf, makeAuthenticate, makeOriginGuard, sendError } from './caller.ts'
+import { callerOf, makeAuthenticate, makeOriginGuard, sendError, type TerminalCheck } from './caller.ts'
 import { identityRepository, type IdentityRepository } from './repository.ts'
 import { IdentityError, recoverOwnerByMfa, unlockUser } from './service.ts'
 
@@ -30,11 +30,11 @@ export type Identity = {
 
 const uuid = z.string().uuid()
 
-export function buildIdentity(app: FastifyInstance, deps: IdentityDeps): Identity {
+export function buildIdentity(app: FastifyInstance, deps: IdentityDeps, extra: { audit?: AuthAudit; checkTerminal?: TerminalCheck } = {}): Identity {
   const repo = identityRepository(deps.sql)
-  const audit = deps.audit ?? logAuthAudit(app.log)
+  const audit = extra.audit ?? deps.audit ?? logAuthAudit(app.log)
   const auth = createAuth(deps.config, { db: drizzleDb(deps.sql), repo, audit })
-  const authenticate = makeAuthenticate({ auth, repo, audit, now: deps.now })
+  const authenticate = makeAuthenticate({ auth, repo, audit, now: deps.now, checkTerminal: extra.checkTerminal })
   const originGuard = makeOriginGuard(deps.config.trustedOrigins)
   return {
     auth,

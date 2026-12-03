@@ -113,3 +113,31 @@ export const roleAssignments = pgTable('role_assignments', {
   effectiveFrom: date('effective_from').notNull(),
   effectiveTo: date('effective_to'),
 })
+
+// 0003: POS terminals (ADR 0004 §2)
+export const terminals = pgTable('terminals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  registerCode: text('register_code').notNull(),
+  label: text('label').notNull(),
+  publicKey: jsonb('public_key'),
+  status: text('status').$type<'pending' | 'active' | 'revoked'>().notNull(),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  enrolledAt: timestamp('enrolled_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokedBy: uuid('revoked_by'),
+  revokedReason: text('revoked_reason'),
+})
+
+export const terminalEnrolmentCodes = pgTable('terminal_enrolment_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  terminalId: uuid('terminal_id').notNull(),
+  codeHash: text('code_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})

@@ -112,3 +112,12 @@ export const breakGlassLog = auth.table('break_glass_log', {
   operator: text('operator').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
 })
+
+/** Ours: one-time challenges for terminal sign-in (migration 0003). */
+export const terminalChallenge = auth.table('terminal_challenge', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  terminalId: uuid('terminal_id').notNull(),
+  nonce: text('nonce').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+})

@@ -70,3 +70,16 @@ describe('roles at a premises (AC-02)', () => {
     expect(rolesAtPremises(sysadmin, 'A')).toEqual([])
   })
 })
+
+describe('managing POS terminals (ADR 0004 §2, AC-02)', () => {
+  it('an Owner anywhere, a General Manager only at their premises, nobody else', async () => {
+    const { canManageTerminals } = await import('./identity.ts')
+    expect(canManageTerminals(owner, 'A')).toBe(true)
+    expect(canManageTerminals(owner, 'B')).toBe(true)
+    expect(canManageTerminals(gmA, 'A')).toBe(true)
+    expect(canManageTerminals(gmA, 'B')).toBe(false)
+    expect(canManageTerminals(cashierA, 'A')).toBe(false)
+    expect(canManageTerminals(picA, 'A')).toBe(false)
+    expect(canManageTerminals(sysadmin, 'A')).toBe(false)
+  })
+})

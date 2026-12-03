@@ -12,7 +12,12 @@ export { breakGlassUnlockOwner } from './break-glass.ts'
 export type Sql = postgres.Sql
 export type TransactionSql = postgres.TransactionSql
 
-/** Drizzle over an existing client, so the app and Better Auth share one connection pool. */
+/**
+ * Drizzle over an existing client, so the app and Better Auth share one connection pool.
+ * NOTE: Drizzle replaces the client's date and JSON converters with pass-through ones. In raw
+ * SQL on this client, pass dates as ISO strings and JSON as JSON.stringify(...) with an explicit
+ * cast (::timestamptz, ::jsonb), and parse JSON results yourself.
+ */
 export function drizzleDb(client: postgres.Sql) {
   return drizzle(client, { schema: { ...schema, ...authSchema } })
 }
