@@ -70,6 +70,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 
 - [ ] Catalogue/price/rule cache with age policy; restricted items blocked when stale (AC-21)
 - [ ] Sync loop with backoff, Sync Centre screen, conflict review queue (AC-22, AC-23)
+- [ ] Recover queued events from a revoked or broken terminal: manager-approved export/upload path.
 - [ ] Server replay re-checks eligibility, batch and stock; negative projections raised as exceptions (§7.4)
 - [ ] Offline login tokens, revocation on reconnect (AC-20)
 - [ ] Playwright: browser restart, power cut mid-checkout, 72 h offline, 2,000-event backlog (AC-19, AC-24)

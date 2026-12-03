@@ -1,6 +1,6 @@
 import type { Premises, ProfessionalCredential, SaleCommittedV1 } from '@hola/domain'
-import { premisesActivationIssues } from '@hola/rules'
-import type { SyncStore } from './store.ts'
+import { checkSaleActor, premisesActivationIssues, type ActorFacts } from '@hola/rules'
+import type { SequenceFacts, SyncStore } from './store.ts'
 
 /**
  * Offline event outcomes (spec §11.4): never silently discard an event.
@@ -11,47 +11,73 @@ export type SyncOutcome =
   | { status: 'rejected'; reasons: string[] }
   | { status: 'review_required'; reasons: string[] }
 
+export const SEQUENCE_REUSED = 'sequence reused (terminal data reset?)'
+
+/** Everything the server knows when it re-checks a sale; nothing here comes from the event itself. */
 export type SaleContext = {
+  organizationId: string
+  /** The authenticated terminal and its premises. */
+  terminalId: string
+  terminalPremisesId: string
+  /** The signed-in user who sent the batch. */
+  syncedByUserId: string
   premises: Premises | undefined
   credentials: ReadonlyArray<ProfessionalCredential>
+  actor: ActorFacts
   now: Date
 }
 
 /**
- * Decide what happens to a replayed sale. This first version checks idempotency,
- * sequence gaps and the premises gate; eligibility, batch and stock checks
- * follow in Phase 4 (see docs/backlog).
+ * Decide what happens to a replayed sale. Rejected: it cannot belong here at all (another
+ * terminal or premises, an actor from another organization). Review required: it happened at
+ * the counter but something is doubtful. Eligibility, batch and stock checks follow in Phase 4.
  */
+export function decideSale(event: SaleCommittedV1, ctx: SaleContext, seq: SequenceFacts): SyncOutcome {
+  if (event.terminalId !== ctx.terminalId) return { status: 'rejected', reasons: ['Event terminal does not match the authenticated device'] }
+  if (event.premisesId !== ctx.terminalPremisesId) return { status: 'rejected', reasons: ['Event premises does not match the terminal\'s premises'] }
+  const actor = checkSaleActor(ctx.actor, ctx.terminalPremisesId, new Date(event.occurredAt))
+  if (actor.result === 'rejected') return { status: 'rejected', reasons: [actor.reason] }
+
+  const review: string[] = []
+  const exceptions: string[] = []
+  if (actor.result === 'review_required') review.push(actor.reason)
+  if (seq.sequenceReused) review.push(SEQUENCE_REUSED)
+  else if (event.sequence > seq.lastSequence + 1)
+    exceptions.push(`Sequence gap on ${event.terminalId}: expected ${seq.lastSequence + 1}, received ${event.sequence}`)
+
+  const gate = premisesActivationIssues(ctx.premises, ctx.credentials, ctx.now)
+  if (gate.length) review.push(`Not ready to sell: ${gate.join('; ')}`)
+  const lineTotal = event.lines.reduce((sum, l) => sum + l.unitPrice * l.packQuantity, 0)
+  if (event.total !== lineTotal - event.discount) review.push('Line totals do not match the sale total')
+
+  if (review.length) return { status: 'review_required', reasons: [...review, ...exceptions] }
+  return exceptions.length ? { status: 'accepted_with_exception', exceptions } : { status: 'accepted' }
+}
+
+/** Claim, then decide once (the store guarantees a duplicate never reaches decideSale). */
 export async function processSaleEvent(
   event: SaleCommittedV1,
-  context: SaleContext,
+  ctx: SaleContext,
   store: SyncStore,
+  onDecide?: (eventId: string) => void,
 ): Promise<{ outcome: SyncOutcome; duplicate: boolean }> {
-  const previous = await store.findOutcome(event.eventId)
-  if (previous) return { outcome: previous, duplicate: true }
-
-  const exceptions: string[] = []
-  const last = await store.lastSequence(event.terminalId)
-  if (event.sequence > last + 1) {
-    exceptions.push(`Sequence gap on ${event.terminalId}: expected ${last + 1}, received ${event.sequence}`)
-  }
-
-  const gate = premisesActivationIssues(context.premises, context.credentials, context.now)
-  if (gate.length) {
-    // The sale already happened at the counter: keep it for human review rather than discard it.
-    const outcome: SyncOutcome = { status: 'review_required', reasons: [`Not ready to sell: ${gate.join('; ')}`, ...exceptions] }
-    await store.save(event.eventId, event.terminalId, event.sequence, outcome)
-    return { outcome, duplicate: false }
-  }
-
-  const lineTotal = event.lines.reduce((sum, l) => sum + l.unitPrice * l.packQuantity, 0)
-  if (event.total !== lineTotal - event.discount) {
-    const outcome: SyncOutcome = { status: 'review_required', reasons: ['Line totals do not match the sale total', ...exceptions] }
-    await store.save(event.eventId, event.terminalId, event.sequence, outcome)
-    return { outcome, duplicate: false }
-  }
-
-  const outcome: SyncOutcome = exceptions.length ? { status: 'accepted_with_exception', exceptions } : { status: 'accepted' }
-  await store.save(event.eventId, event.terminalId, event.sequence, outcome)
-  return { outcome, duplicate: false }
+  return store.record(
+    {
+      organizationId: ctx.organizationId,
+      eventId: event.eventId,
+      terminalId: ctx.terminalId,
+      sequence: event.sequence,
+      schemaVersion: event.schemaVersion,
+      eventType: event.type,
+      premisesId: event.premisesId,
+      actorUserId: event.actorUserId,
+      occurredAt: event.occurredAt,
+      syncedByUserId: ctx.syncedByUserId,
+      payload: event,
+    },
+    (seq) => {
+      onDecide?.(event.eventId)
+      return decideSale(event, ctx, seq)
+    },
+  )
 }

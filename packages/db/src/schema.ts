@@ -79,16 +79,35 @@ export const stockBalances = pgTable(
   (t) => [primaryKey({ columns: [t.locationId, t.batchId] })],
 )
 
-export const offlineSyncEvents = pgTable('offline_sync_events', {
-  eventId: uuid('event_id').primaryKey(),
+export const offlineSyncEvents = pgTable(
+  'offline_sync_events',
+  {
+    eventId: uuid('event_id').notNull(),
+    organizationId: uuid('organization_id').notNull(),
+    // 0005: the enrolled terminal; actor and synced-by recorded separately
+    terminalId: uuid('terminal_id').notNull(),
+    sequence: bigint('sequence', { mode: 'number' }).notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    eventType: text('event_type').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: text('status').$type<'pending' | 'accepted' | 'accepted_with_exception' | 'rejected' | 'review_required'>().notNull(),
+    outcome: jsonb('outcome').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    premisesId: uuid('premises_id').notNull(),
+    actorUserId: uuid('actor_user_id').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    syncedByUserId: uuid('synced_by_user_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.eventId] })],
+)
+
+// 0005: status history, written by a trigger on users
+export const userStatusChanges = pgTable('user_status_changes', {
+  id: uuid('id').primaryKey().defaultRandom(),
   organizationId: uuid('organization_id').notNull(),
-  terminalId: text('terminal_id').notNull(),
-  sequence: bigint('sequence', { mode: 'number' }).notNull(),
-  schemaVersion: integer('schema_version').notNull(),
-  eventType: text('event_type').notNull(),
-  payload: jsonb('payload').notNull(),
-  status: text('status').$type<'accepted' | 'accepted_with_exception' | 'rejected' | 'review_required'>().notNull(),
-  outcome: jsonb('outcome').notNull(),
+  userId: uuid('user_id').notNull(),
+  status: text('status').$type<'Active' | 'Suspended'>().notNull(),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
 export const users = pgTable('users', {

@@ -155,3 +155,41 @@ describe('terminal lifecycle hardening (migration 0004)', () => {
     expect(t).toEqual({ status: 'revoked', public_key: null })
   })
 })
+
+describe('migration 0005: enrolment codes and user status history', () => {
+  it('codes are only issued for a pending terminal of the same organization, for at most 15 minutes', async () => {
+    const [tb] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by)
+      values (${ids.org_b!}, ${ids.prem_b!}, 'R1', 'B counter', ${ids.user_b!}) returning id`
+    // org A's row pointing at org B's terminal
+    await expect(owner`insert into terminal_enrolment_codes (organization_id, terminal_id, code_hash, expires_at, created_by)
+      values (${ids.org_a!}, ${tb!.id}, ${hash('X' + randomUUID())}, now() + interval '10 minutes', ${ids.user_a!})`).rejects.toThrow(/same organization/)
+    // too long
+    await expect(owner`insert into terminal_enrolment_codes (organization_id, terminal_id, code_hash, expires_at, created_by)
+      values (${ids.org_b!}, ${tb!.id}, ${hash('Y' + randomUUID())}, now() + interval '2 hours', ${ids.user_b!})`).rejects.toThrow(/at most 15 minutes/)
+    // not pending any more
+    await owner`update terminals set status = 'revoked', revoked_at = now(), revoked_by = ${ids.user_b!}, revoked_reason = 'test' where id = ${tb!.id}`
+    await expect(owner`insert into terminal_enrolment_codes (organization_id, terminal_id, code_hash, expires_at, created_by)
+      values (${ids.org_b!}, ${tb!.id}, ${hash('Z' + randomUUID())}, now() + interval '10 minutes', ${ids.user_b!})`).rejects.toThrow(/pending terminal/)
+  })
+
+  it('redeeming still works and keeps its privileges after the redefinition', async () => {
+    const code = 'R5' + randomUUID()
+    const terminalId = await terminalWithCode('a', code)
+    const [r] = await api`select * from app_redeem_enrolment(${hash(code)}, ${api.json(KEY)})`
+    expect(r!.terminal_id).toBe(terminalId)
+    await expect(outsider`select * from app_redeem_enrolment(${'x'}, ${outsider.json(KEY)})`).rejects.toThrow(/permission denied/)
+  })
+
+  it('records every status change of a user, and the API role cannot write the history itself', async () => {
+    const [u] = await owner`insert into users (organization_id, full_name) values (${ids.org_a!}, 'History') returning id`
+    await owner`update users set status = 'Suspended' where id = ${u!.id}`
+    await owner`update users set full_name = 'History renamed' where id = ${u!.id}` // not a status change
+    await owner`update users set status = 'Active' where id = ${u!.id}`
+    const history = await withTenant(api, ids.org_a!, (tx) => tx`select status from user_status_changes where user_id = ${u!.id} order by changed_at, id`)
+    expect(history.map((h) => h.status)).toEqual(['Active', 'Suspended', 'Active'])
+    await expect(
+      withTenant(api, ids.org_a!, (tx) => tx`insert into user_status_changes (organization_id, user_id, status) values (${ids.org_a!}, ${u!.id}, 'Active')`),
+    ).rejects.toThrow(/permission denied/)
+    expect(await withTenant(api, ids.org_b!, (tx) => tx`select 1 from user_status_changes where user_id = ${u!.id}`)).toHaveLength(0) // AC-01
+  })
+})

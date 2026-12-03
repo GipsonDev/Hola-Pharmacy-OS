@@ -4,8 +4,13 @@ import { buildApp } from '../../app.ts'
 import { inMemorySyncStore } from './store.ts'
 import type { Caller } from './routes.ts'
 
+// Ids are UUIDs, as the server requires (Step 1.3); the tests' assertions are unchanged.
+const MLG = '0190a000-0000-7000-8000-000000000001'
+const U1 = '0190a000-0000-7000-8000-000000000002'
+const T01 = '0190a000-0000-7000-8000-000000000003'
+
 const premises: Premises = {
-  id: 'mlg',
+  id: MLG,
   organizationId: 'org',
   name: 'Malangali',
   code: 'MLG',
@@ -20,10 +25,16 @@ const premises: Premises = {
 function setup(overrides: Partial<Premises> = {}) {
   const caller: Caller = {
     organizationId: 'org',
-    userId: 'u1',
-    terminalId: 'MLG-T01',
+    userId: U1,
+    terminalId: T01,
+    terminalPremisesId: MLG,
     loadPremises: async () => ({ ...premises, ...overrides }),
-    loadCredentials: async () => [{ premisesId: 'mlg', status: 'Verified', expiry: '2030-01-01' }],
+    loadCredentials: async () => [{ premisesId: MLG, status: 'Verified', expiry: '2030-01-01' }],
+    loadActor: async () => ({
+      inOrganization: true,
+      statusAtOccurredAt: 'Active',
+      assignments: [{ role: 'Cashier', premisesId: MLG, effectiveFrom: '2026-01-01', effectiveTo: null }],
+    }),
   }
   return buildApp({ sync: { store: inMemorySyncStore(), authenticate: async (h) => (h.authorization ? caller : null) } })
 }
@@ -32,11 +43,11 @@ const sale = (sequence: number, eventId = uuidv7()) => ({
   type: 'sale.committed',
   schemaVersion: 1,
   eventId,
-  terminalId: 'MLG-T01',
+  terminalId: T01,
   sequence,
-  premisesId: 'mlg',
+  premisesId: MLG,
   registerShiftId: 'shift-1',
-  actorUserId: 'u1',
+  actorUserId: U1,
   occurredAt: '2026-11-30T09:00:00Z',
   lines: [{ productId: 'p1', batchId: 'b1', packCode: 'STRIP', packQuantity: 2, baseUnits: 20, unitPrice: 3000, ruleVersion: 1 }],
   discount: 0,

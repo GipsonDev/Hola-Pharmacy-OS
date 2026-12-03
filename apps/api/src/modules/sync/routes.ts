@@ -1,28 +1,41 @@
-import type { FastifyPluginAsync } from 'fastify'
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { offlineEvent, type Premises, type ProfessionalCredential } from '@hola/domain'
+import { offlineEvent, UUID_PATTERN, type Premises, type ProfessionalCredential } from '@hola/domain'
+import type { ActorFacts } from '@hola/rules'
 import { processSaleEvent } from './service.ts'
 import type { SyncStore } from './store.ts'
 
-/** Who is calling, derived from the authenticated session — never from the request body (spec §13.1). */
-export type Caller = {
+/**
+ * Who is syncing: the signed-in user AND the enrolled terminal (Step 1.2), never the request body
+ * (spec §13.1, AC-01, AC-02). Loaders read the caller's organization only.
+ */
+export type SyncCaller = {
   organizationId: string
+  /** The signed-in user who sends the batch. */
   userId: string
   terminalId: string
+  terminalPremisesId: string
   loadPremises(premisesId: string): Promise<Premises | undefined>
   loadCredentials(premisesId: string): Promise<ProfessionalCredential[]>
+  loadActor(actorUserId: string, occurredAt: string): Promise<ActorFacts>
 }
+/** Kept for older imports. */
+export type Caller = SyncCaller
 
 export type SyncDeps = {
   store: SyncStore
-  authenticate(headers: Record<string, string | string[] | undefined>): Promise<Caller | null>
+  authenticate(headers: Record<string, string | string[] | undefined>, req: FastifyRequest): Promise<SyncCaller | null>
+  /** Tests: called each time a sale is actually decided (never for a duplicate). */
+  onDecide?: (eventId: string) => void
+  /** With the identity module the route needs a user AND a terminal (caller hook option). */
+  requireTerminal?: boolean
 }
 
 const batchBody = z.object({ events: z.array(z.unknown()).min(1).max(500) })
 
 export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { deps }) => {
-  app.post('/events', async (req, reply) => {
-    const caller = await deps.authenticate(req.headers)
+  app.post('/events', { config: { requireTerminal: deps.requireTerminal === true } }, async (req, reply) => {
+    const caller = await deps.authenticate(req.headers, req)
     if (!caller) return reply.status(401).send({ error: { code: 'unauthenticated', message: 'Sign in required' } })
 
     const body = batchBody.safeParse(req.body)
@@ -31,23 +44,28 @@ export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { 
     const results = []
     for (const raw of body.data.events) {
       const parsed = offlineEvent.safeParse(raw)
-      if (!parsed.success) {
+      const ids = parsed.success && UUID_PATTERN.test(parsed.data.premisesId) && UUID_PATTERN.test(parsed.data.actorUserId)
+      if (!parsed.success || !ids) {
+        // Not recordable as given; the terminal keeps it and shows it as rejected (never silently dropped).
         results.push({ eventId: (raw as { eventId?: string })?.eventId ?? null, outcome: { status: 'rejected', reasons: ['Invalid event schema'] } })
         continue
       }
       const event = parsed.data
-      if (event.terminalId !== caller.terminalId) {
-        results.push({ eventId: event.eventId, outcome: { status: 'rejected', reasons: ['Event terminal does not match the authenticated device'] } })
-        continue
-      }
       const { outcome, duplicate } = await processSaleEvent(
         event,
         {
-          premises: await caller.loadPremises(event.premisesId),
-          credentials: await caller.loadCredentials(event.premisesId),
+          organizationId: caller.organizationId,
+          terminalId: caller.terminalId,
+          terminalPremisesId: caller.terminalPremisesId,
+          syncedByUserId: caller.userId,
+          // Loaded for the terminal's premises: the event's own premises claim is checked, not trusted.
+          premises: await caller.loadPremises(caller.terminalPremisesId),
+          credentials: await caller.loadCredentials(caller.terminalPremisesId),
+          actor: await caller.loadActor(event.actorUserId, event.occurredAt),
           now: new Date(),
         },
         deps.store,
+        deps.onDecide,
       )
       results.push({ eventId: event.eventId, outcome, duplicate })
     }
