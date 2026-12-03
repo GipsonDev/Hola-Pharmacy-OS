@@ -66,7 +66,7 @@ export async function verifyTerminalToken(keys: TerminalKeys, token: string): Pr
         if (!key) throw new Error('unknown kid')
         return key
       },
-      { algorithms: ['HS256'], issuer: ISSUER, audience: AUDIENCE },
+      { algorithms: ['HS256'], issuer: ISSUER, audience: AUDIENCE, requiredClaims: ['exp', 'sub', 'iat'] },
     )
     if (typeof payload.sub !== 'string' || typeof payload.org !== 'string' || typeof payload.prem !== 'string') return null
     return { terminalId: payload.sub, organizationId: payload.org, premisesId: payload.prem }

@@ -75,6 +75,8 @@ export function terminalsRepository(sql: Sql) {
     },
 
     async createChallenge(terminalId: string, nonce: string, ttlSeconds: number): Promise<string> {
+      // Housekeeping: spent and expired challenges are of no use to anyone.
+      await sql`delete from auth.terminal_challenge where terminal_id = ${terminalId} and (used_at is not null or expires_at <= now())`
       const [r] = await sql`
         insert into auth.terminal_challenge (terminal_id, nonce, expires_at)
         values (${terminalId}, ${nonce}, now() + make_interval(secs => ${ttlSeconds}))

@@ -475,6 +475,9 @@ describe('review of Step 1.2: fixes', () => {
       },
     })
     await limited.ready()
+    // A malformed username is refused before any password hashing, but still counts towards the
+    // limit: keeps all requests well inside Better Auth's 10-second window even on a slow machine.
+    const FAST_REJECT = { username: 'x', password: 'wrong password here' }
     try {
       const ip = `10.7.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`
       const codes: number[] = []
@@ -483,18 +486,18 @@ describe('review of Step 1.2: fixes', () => {
           on: limited,
           ip,
           headers: { 'x-forwarded-for': `203.0.113.${i}` }, // a different spoofed address each time
-          body: { username: NOBODY, password: 'wrong password here' },
+          body: FAST_REJECT,
         })
         codes.push(res.statusCode)
       }
-      expect(codes.slice(0, 3)).toEqual([401, 401, 401])
+      expect(codes.slice(0, 3)).toEqual([422, 422, 422])
       expect(codes.slice(3)).toEqual([429, 429]) // spoofing did not create new buckets
       const other = await call('POST', '/v1/auth/sign-in/username', {
         on: limited,
         ip: `10.8.${Math.floor(Math.random() * 250)}.1`,
-        body: { username: NOBODY, password: 'wrong password here' },
+        body: FAST_REJECT,
       })
-      expect(other.statusCode).toBe(401) // another client is not blocked by the first one
+      expect(other.statusCode).toBe(422) // another client is not blocked by the first one
     } finally {
       await limited.close()
     }

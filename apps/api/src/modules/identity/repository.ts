@@ -104,15 +104,13 @@ export function identityRepository(sql: Sql) {
 
     async twoFactorRow(authUserId: string) {
       const [row] = await sql`
-        select id, secret, backup_codes, coalesce(failed_verification_count, 0) as failures, locked_until
+        select id, secret, backup_codes
         from auth.two_factor where user_id = ${authUserId}`
       return row
         ? {
             id: row.id as string,
             secret: row.secret as string,
             backupCodes: row.backup_codes as string,
-            failures: row.failures as number,
-            lockedUntil: (row.locked_until as Date | null) ?? null,
           }
         : null
     },

@@ -112,3 +112,46 @@ describe('terminal tables', () => {
     await expect(withTenant(api, ids.org_a!, (tx) => tx`delete from terminals where id = ${terminalA}`)).rejects.toThrow(/permission denied/)
   })
 })
+
+describe('terminal lifecycle hardening (migration 0004)', () => {
+  it('the API role can only register a pending terminal and only write the revocation fields', async () => {
+    await expect(
+      withTenant(api, ids.org_a!, (tx) => tx`insert into terminals (organization_id, premises_id, register_code, label, created_by, status, public_key)
+        values (${ids.org_a!}, ${ids.prem_a!}, 'R9', 'Sneaky', ${ids.user_a!}, 'active', ${JSON.stringify(KEY)}::jsonb)`),
+    ).rejects.toThrow(/permission denied/)
+    const [t] = await withTenant(api, ids.org_a!, (tx) => tx`insert into terminals (organization_id, premises_id, register_code, label, created_by)
+      values (${ids.org_a!}, ${ids.prem_a!}, 'R9', 'Counter 9', ${ids.user_a!}) returning id, status`)
+    expect(t!.status).toBe('pending')
+    await expect(withTenant(api, ids.org_a!, (tx) => tx`update terminals set public_key = ${JSON.stringify(KEY)}::jsonb where id = ${t!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(withTenant(api, ids.org_a!, (tx) => tx`update terminal_enrolment_codes set used_at = null`)).rejects.toThrow(/permission denied/)
+  })
+
+  it('a terminal cannot be registered at another organization\'s premises', async () => {
+    await expect(
+      withTenant(api, ids.org_a!, (tx) => tx`insert into terminals (organization_id, premises_id, register_code, label, created_by)
+        values (${ids.org_a!}, ${ids.prem_b!}, 'R1', 'Wrong premises', ${ids.user_a!})`),
+    ).rejects.toThrow(/another organization/)
+  })
+
+  it('even the owner role cannot re-activate a revoked terminal, change its key or reuse a code', async () => {
+    const code = 'LIFE' + randomUUID()
+    const terminalId = await terminalWithCode('a', code)
+    await api`select * from app_redeem_enrolment(${hash(code)}, ${api.json(KEY)})`
+    await expect(owner`update terminals set public_key = ${owner.json({ ...KEY, x: 'C'.repeat(43) })} where id = ${terminalId}`).rejects.toThrow(/key never changes/)
+    await expect(owner`update terminals set status = 'pending' where id = ${terminalId}`).rejects.toThrow(/cannot go back to pending/)
+    await expect(owner`update terminal_enrolment_codes set used_at = null where terminal_id = ${terminalId}`).rejects.toThrow(/used once/)
+    await owner`update terminals set status = 'revoked', revoked_at = now(), revoked_by = ${ids.user_a!}, revoked_reason = 'test' where id = ${terminalId}`
+    await expect(owner`update terminals set status = 'active', revoked_at = null, revoked_by = null, revoked_reason = null where id = ${terminalId}`).rejects.toThrow(
+      /stays revoked/,
+    )
+  })
+
+  it('a code for a terminal revoked before enrolment cannot be redeemed', async () => {
+    const code = 'REVP' + randomUUID()
+    const terminalId = await terminalWithCode('a', code)
+    await withTenant(api, ids.org_a!, (tx) => tx`update terminals set status = 'revoked', revoked_at = now(), revoked_by = ${ids.user_a!}, revoked_reason = 'never used' where id = ${terminalId}`)
+    expect(await api`select * from app_redeem_enrolment(${hash(code)}, ${api.json(KEY)})`).toHaveLength(0)
+    const [t] = await owner`select status, public_key from terminals where id = ${terminalId}`
+    expect(t).toEqual({ status: 'revoked', public_key: null })
+  })
+})
