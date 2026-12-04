@@ -4,15 +4,20 @@ Use this to compare counter hardware before committing to it. Run every test on 
 
 Spec background: the counter is a PWA with IndexedDB storage plus the local print agent; a Tauri wrapper is the fallback **only** if this test shows browser storage or printing is unreliable (V2.1 §12). Target: scan to cart line under 300 ms (V2.1 §14).
 
+> **Decided (2 Dec 2026), to record in ADR 0005 with the results:**
+>
+> - Pilot counters are **Windows PCs**. The Android tablet is tested for comparison only; it is not a pilot counter.
+> - Pilot receipt and label printers are **Ethernet** printers. USB-only printers are out of scope for now.
+
 ## What you need
 
 - Two scanner models (keyboard/HID mode, Enter as suffix)
-- One 80 mm receipt printer and one 50 × 25 mm label printer, **on the network** (Ethernet or Wi-Fi)
+- One 80 mm receipt printer and one 50 × 25 mm label printer, both with an **Ethernet** port
 - One cash drawer, cabled to the receipt printer's drawer port (RJ11/RJ12)
-- Two counter devices: a Windows PC and an Android tablet
+- A Windows PC (the pilot counter) and an Android tablet (test only)
 - This repo on the Windows PC, with local setup done ([00-local-setup.md](00-local-setup.md))
 
-The print agent reaches printers over raw TCP, port 9100. USB-only printers do not work with the agent yet: if a model you want is USB-only, record that in the results rather than testing around it.
+The print agent reaches printers over raw TCP, port 9100, which Ethernet receipt and label printers support. USB-only printers are out of scope for now: do not buy or test them. Connect both printers to the same network as the PC with a cable.
 
 Find each printer's IP address: most print a self-test page with the IP when you hold the feed button while switching them on.
 
@@ -114,9 +119,9 @@ Open http://localhost:5174 in Chrome or Edge.
   Record each result. The app also shows "Durable storage was not granted" when it is refused.
 - [ ] Offline load: DevTools → Network → set **Offline**, then reload. The app must still load.
 
-### Android tablet
+### Android tablet (test only)
 
-Browsers allow service workers and persistent storage only on `https://` or `localhost`. To reach the PC's preview server as `localhost` from the tablet:
+Not a pilot counter: run these checks for comparison, in case tablets are considered later. Browsers allow service workers and persistent storage only on `https://` or `localhost`. To reach the PC's preview server as `localhost` from the tablet:
 
 1. On the tablet, enable Developer options → USB debugging, and connect it to the PC by USB.
 2. On the PC, with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) installed: `adb reverse tcp:5174 tcp:5174`
@@ -128,11 +133,11 @@ Browsers allow service workers and persistent storage only on `https://` or `loc
 
 ### Printing from the tablet
 
-The print agent is a Windows/desktop program listening on `localhost`; it does not run on Android. Record whether the tablet counter needs to print receipts or labels itself. If it does, that is a design question for the ADR (for example a native wrapper, or a printer the tablet can reach directly), not something to work around during the test.
+Not tested: the tablet is not a pilot counter, so it does not print. The print agent runs on the Windows PC and does not run on Android. If tablets are considered as counters later, printing from them is a new design question.
 
 ## Results
 
-Fill in one row per device and test. Give this table and your notes to Claude with: *"Record these hardware results as ADR 0005-counter-hardware, including whether the Tauri fallback is needed."*
+Fill in one row per device and test. Give this table and your notes to Claude with: *"Record these hardware results as ADR 0005-counter-hardware, including the decisions at the top of hardware-test.md and whether the Tauri fallback is needed."*
 
 | Device | Test | Model / setting | Result (pass / fail) | Notes (timings, dpi, pin, errors) |
 | --- | --- | --- | --- | --- |
@@ -142,9 +147,8 @@ Fill in one row per device and test. Give this table and your notes to Claude wi
 | Windows PC | 3 Label | | | dpi |
 | Windows PC | 4 Drawer | | | pin 2 / pin 5 |
 | Windows PC | 5 PWA | browser + version | | install, persisted, quota, offline load |
-| Android tablet | 1 Scanner A | | | |
-| Android tablet | 1 Scanner B | | | |
-| Android tablet | 5 PWA | browser + version | | |
-| Android tablet | Printing needed? | | | yes / no |
+| Android tablet (test only) | 1 Scanner A | | | |
+| Android tablet (test only) | 1 Scanner B | | | |
+| Android tablet (test only) | 5 PWA | browser + version | | |
 
-**Tauri fallback needed?** Yes if, on a device you intend to use at the counter, persistent storage is refused, the app fails to load offline, or printing through the agent is unreliable.
+**Tauri fallback needed?** Yes if, on the Windows PC (the pilot counter), persistent storage is refused, the app fails to load offline, or printing through the agent is unreliable. Tablet results do not decide this.
