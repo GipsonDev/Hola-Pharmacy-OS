@@ -119,10 +119,20 @@ describe('AC-01: structure only points inside its own organization', () => {
 
 describe('audit hash chain', () => {
   it('one position per organization, and the audit table cannot be truncated', async () => {
-    const row = (pos: number) => owner`insert into audit_events (organization_id, chain_position, action, entity_type, entity_id, record_hash)
-      values (${ids.org_b!}, ${pos}, 'test', 'test', 'x', 'h')`
-    await row(1)
-    await expect(row(1)).rejects.toThrow(/audit_events_chain_unique/)
+    // Rolled back: these are not real records, and the audit verify command walks every chain (Step 1.7).
+    let duplicate: unknown
+    await owner
+      .begin(async (t) => {
+        const row = (s: postgres.TransactionSql, pos: number) => s`insert into audit_events (organization_id, chain_position, action, entity_type, entity_id, record_hash, hash_key_id)
+          values (${ids.org_b!}, ${pos}, 'test', 'test', 'x', 'h', 'hmac-test-key-id')`
+        await row(t, 1)
+        duplicate = await t.savepoint((s) => row(s, 1)).catch((e: Error) => e)
+        throw new Error('rollback')
+      })
+      .catch((e: Error) => {
+        if (e.message !== 'rollback') throw e
+      })
+    expect(String(duplicate)).toMatch(/audit_events_chain_unique/)
     await expect(owner`truncate audit_events`).rejects.toThrow(/append-only/)
   })
 })

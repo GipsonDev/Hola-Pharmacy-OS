@@ -220,7 +220,7 @@ describe('every change writes an audit record (hash-chained)', () => {
         withTenant(api, o!.id, (tx) => appendAudit(tx, o!.id, { actorUserId: u!.id, actorRole: 'Owner', action: 'test.race', entityType: 't', entityId: String(i) })),
       ),
     )
-    expect(await withTenant(api, o!.id, (tx) => verifyAuditChain(tx, o!.id))).toEqual({ ok: true, length: 6 })
+    expect(await withTenant(api, o!.id, (tx) => verifyAuditChain(tx, o!.id))).toMatchObject({ ok: true, length: 6 })
     const rows = await owner`select chain_position, occurred_at >= lag(occurred_at) over (order by chain_position) as forward
       from audit_events where organization_id = ${o!.id} order by chain_position`
     expect(rows.map((r) => Number(r.chain_position))).toEqual([1, 2, 3, 4, 5, 6])
@@ -236,9 +236,19 @@ describe('every change writes an audit record (hash-chained)', () => {
       await appendAudit(tx, o!.id, { actorUserId: u!.id, actorRole: 'Owner', action: 'test.two', entityType: 't', entityId: '2' })
     })
     expect((await withTenant(api, o!.id, (tx) => verifyAuditChain(tx, o!.id))).ok).toBe(true)
-    // Someone with database access appends a record that is not chained properly.
-    await owner`insert into audit_events (organization_id, chain_position, previous_hash, action, entity_type, entity_id, record_hash, actor_user_id)
-      values (${o!.id}, 3, 'not-the-previous-hash', 'test.forged', 't', '3', 'made-up', ${u!.id})`
-    expect(await withTenant(api, o!.id, (tx) => verifyAuditChain(tx, o!.id))).toEqual({ ok: false, brokenAt: 3 })
+    // Someone with database access appends a record that is not chained properly. Rolled back, so the
+    // development database keeps an intact chain (Step 1.7: the audit verify command walks every chain).
+    let report: unknown
+    await owner
+      .begin(async (t) => {
+        await t`insert into audit_events (organization_id, chain_position, previous_hash, action, entity_type, entity_id, record_hash, hash_key_id, actor_user_id)
+          values (${o!.id}, 3, 'not-the-previous-hash', 'test.forged', 't', '3', 'made-up', 'hmac-made-up-key-id', ${u!.id})`
+        report = await verifyAuditChain(t as never, o!.id)
+        throw new Error('rollback')
+      })
+      .catch((e: Error) => {
+        if (e.message !== 'rollback') throw e
+      })
+    expect(report).toMatchObject({ ok: false, brokenAt: 3, reason: 'link' })
   })
 })

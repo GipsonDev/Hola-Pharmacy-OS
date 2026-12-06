@@ -95,6 +95,10 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   },
   obligation_not_found: { en: 'Obligation not found', sw: 'Wajibu haukupatikana' },
   obligation_done: { en: 'This obligation is already completed', sw: 'Wajibu huu tayari umekamilika' },
+  audit_chain_broken: {
+    en: 'The audit log failed verification; no checkpoint was recorded. Report this to the Owner',
+    sw: 'Kumbukumbu za ukaguzi zimeshindwa uhakiki; hakuna alama iliyorekodiwa. Mjulishe Mmiliki',
+  },
   credential_changed: {
     en: 'This credential changed since you checked it; review it again before verifying',
     sw: 'Cheti hiki kimebadilika tangu ulipokikagua; kikague tena kabla ya kuthibitisha',

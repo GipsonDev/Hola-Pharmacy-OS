@@ -27,11 +27,11 @@ import {
   type ReadinessKey,
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
-import { appendAudit } from '../audit/service.ts'
+import { actorOf, appendAudit } from '../audit/service.ts'
 import { credentialFactsOf, credentialsAtPremises } from '../credentials/service.ts'
 import { evidenceForAttachment, readDocument, uploadEvidence, type DocumentsDeps } from '../documents/service.ts'
 import { picCandidate, picFacts } from '../people/service.ts'
-import { actingRole, OrgError, PREMISES_COLS, premises as premisesView, type PremisesView } from './service.ts'
+import { OrgError, PREMISES_COLS, premises as premisesView, type PremisesView } from './service.ts'
 
 export type ActivationDeps = DocumentsDeps
 
@@ -79,8 +79,7 @@ async function verifier(t: TransactionSql, c: Caller): Promise<boolean> {
 
 function audit(t: TransactionSql, c: Caller, p: PremisesView, action: string, extra: { before?: unknown; after?: unknown; reason?: string } = {}) {
   return appendAudit(t, c.organizationId, {
-    actorUserId: c.userId,
-    actorRole: actingRole(c),
+    ...actorOf(c),
     premisesId: p.id,
     action,
     entityType: 'premises',
@@ -350,8 +349,7 @@ export async function addObligation(sql: Sql, c: Caller, premisesId: string, inp
       returning ${OBLIGATION_COLS(t)}`
     const created = obligation(r!, await today(t))
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c),
       premisesId: p.id,
       action: 'compliance_obligation.added',
       entityType: 'compliance_obligation',
@@ -376,8 +374,7 @@ export async function completeObligation(sql: Sql, c: Caller, obligationId: stri
       where id = ${obligationId} returning ${OBLIGATION_COLS(t)}`
     const after = obligation(r!, day)
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c),
       premisesId: after.premisesId,
       action: 'compliance_obligation.completed',
       entityType: 'compliance_obligation',

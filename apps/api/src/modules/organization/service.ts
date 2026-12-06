@@ -17,7 +17,7 @@ import {
   locationSellableByDefault,
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
-import { appendAudit } from '../audit/service.ts'
+import { actorOf, appendAudit } from '../audit/service.ts'
 
 export class OrgError extends Error {
   constructor(
@@ -99,11 +99,6 @@ export const PREMISES_COLS = `id, legal_entity_id, code, name, category::text as
   to_char(selling_changed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as selling_changed_at, region`
 const WAREHOUSE_COLS = 'id, legal_entity_id, name, authorization_status::text as authorization_status'
 
-/** The role the caller acts in for an audited change (most senior first). */
-export function actingRole(c: Caller): AppRole | null {
-  for (const r of ['Owner', 'General Manager'] as const) if (c.roles.includes(r)) return r
-  return c.roles[0] ?? null
-}
 
 const isUniqueViolation = (e: unknown) => (e as { code?: unknown })?.code === '23505'
 
@@ -123,7 +118,7 @@ export async function createLegalEntity(sql: Sql, c: Caller, input: { legalName:
     const [r] = await t`insert into legal_entities (organization_id, legal_name, tin) values (${c.organizationId}, ${input.legalName}, ${input.tin ?? null})
       returning id, legal_name, tin`
     const created = legalEntity(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), action: 'legal_entity.created', entityType: 'legal_entity', entityId: created.id, after: created })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), action: 'legal_entity.created', entityType: 'legal_entity', entityId: created.id, after: created })
     return created
   })
 }
@@ -136,7 +131,7 @@ export async function updateLegalEntity(sql: Sql, c: Caller, id: string, input: 
     const [r] = await t`update legal_entities set legal_name = ${input.legalName ?? before.legal_name}, tin = ${input.tin === undefined ? before.tin : input.tin}
       where id = ${id} returning id, legal_name, tin`
     const after = legalEntity(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), action: 'legal_entity.updated', entityType: 'legal_entity', entityId: id, before: legalEntity(before), after })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), action: 'legal_entity.updated', entityType: 'legal_entity', entityId: id, before: legalEntity(before), after })
     return after
   })
 }
@@ -178,7 +173,7 @@ export async function createPremises(sql: Sql, c: Caller, input: NewPremises): P
         [c.organizationId, input.legalEntityId, input.code, input.name, input.category, input.licenceNumber ?? null, input.licenceExpiry ?? null, input.picAssignment ?? null, input.region ?? null],
       )
       const created = premises(r!)
-      await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), premisesId: created.id, action: 'premises.created', entityType: 'premises', entityId: created.id, after: created })
+      await appendAudit(t, c.organizationId, { ...actorOf(c), premisesId: created.id, action: 'premises.created', entityType: 'premises', entityId: created.id, after: created })
       return created
     })
   } catch (e) {
@@ -210,7 +205,7 @@ export async function updatePremises(sql: Sql, c: Caller, id: string, input: Pre
       [id, pick('name', before.name), pick('status', before.status), pick('licenceNumber', before.licenceNumber), pick('licenceExpiry', before.licenceExpiry), pick('picAssignment', before.picAssignment), pick('region', before.region)] as never[],
     )
     const after = premises(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), premisesId: id, action: 'premises.updated', entityType: 'premises', entityId: id, before, after })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), premisesId: id, action: 'premises.updated', entityType: 'premises', entityId: id, before, after })
     return after
   })
 }
@@ -228,7 +223,7 @@ export async function createWarehouse(sql: Sql, c: Caller, input: { legalEntityI
     if (!le) throw new OrgError(404, 'legal_entity_not_found')
     const [r] = await t.unsafe(`insert into warehouses (organization_id, legal_entity_id, name) values ($1, $2, $3) returning ${WAREHOUSE_COLS}`, [c.organizationId, input.legalEntityId, input.name])
     const created = warehouse(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), action: 'warehouse.created', entityType: 'warehouse', entityId: created.id, after: created })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), action: 'warehouse.created', entityType: 'warehouse', entityId: created.id, after: created })
     return created
   })
 }
@@ -240,7 +235,7 @@ export async function updateWarehouse(sql: Sql, c: Caller, id: string, input: { 
     if (!r0) throw new OrgError(404, 'not_found')
     const [r] = await t.unsafe(`update warehouses set name = $2 where id = $1 returning ${WAREHOUSE_COLS}`, [id, input.name])
     const after = warehouse(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), action: 'warehouse.updated', entityType: 'warehouse', entityId: id, before: warehouse(r0), after })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), action: 'warehouse.updated', entityType: 'warehouse', entityId: id, before: warehouse(r0), after })
     return after
   })
 }
@@ -274,7 +269,7 @@ export async function createLocation(
       values (${c.organizationId}, ${where.premisesId ?? null}, ${where.warehouseId ?? null}, ${input.name}, ${input.kind}, ${input.sellable ?? locationSellableByDefault({ ...where, kind: input.kind })})
       returning id, premises_id, warehouse_id, name, kind, sellable`
     const created = location(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), premisesId: where.premisesId ?? null, action: 'stock_location.created', entityType: 'stock_location', entityId: created.id, after: created })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), premisesId: where.premisesId ?? null, action: 'stock_location.created', entityType: 'stock_location', entityId: created.id, after: created })
     return created
   })
 }
@@ -290,7 +285,7 @@ export async function updateLocation(sql: Sql, c: Caller, id: string, input: { n
     const [r] = await t`update stock_locations set name = ${input.name ?? before.name}, sellable = ${input.sellable ?? before.sellable}
       where id = ${id} returning id, premises_id, warehouse_id, name, kind, sellable`
     const after = location(r!)
-    await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), premisesId: before.premisesId, action: 'stock_location.updated', entityType: 'stock_location', entityId: id, before, after })
+    await appendAudit(t, c.organizationId, { ...actorOf(c), premisesId: before.premisesId, action: 'stock_location.updated', entityType: 'stock_location', entityId: id, before, after })
     return after
   })
 }

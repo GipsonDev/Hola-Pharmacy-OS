@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { healthRoutes } from './modules/health/routes.ts'
 import { syncRoutes, type SyncDeps } from './modules/sync/routes.ts'
@@ -8,6 +9,8 @@ import { organizationRoutes } from './modules/organization/routes.ts'
 import { peopleRoutes } from './modules/people/routes.ts'
 import { credentialsRoutes } from './modules/credentials/routes.ts'
 import type { DocumentStore } from './modules/documents/store.ts'
+import { auditRoutes } from './modules/audit/routes.ts'
+import { configureAuditKeys, developmentAuditKeys, type AuditKeys } from './modules/audit/keys.ts'
 
 /**
  * Modular monolith: one Fastify plugin per spec domain under src/modules/<domain>.
@@ -27,6 +30,11 @@ export type AppDeps = {
   /** Where uploaded evidence is kept (Step 1.5 PR B). Credentials routes are served only with it. Needs identity. */
   documents?: DocumentStore
   /**
+   * Keys for the audit chain's HMAC (Step 1.7). Without them the development key is used: server.ts
+   * refuses to start in production without AUDIT_HMAC_KEY.
+   */
+  auditKeys?: AuditKeys
+  /**
    * How many reverse proxies to trust for the client address (Fastify trustProxy). Leave unset
    * when the API is reached directly; set to the exact hop count behind a proxy. Rate limits key
    * on this address, so trusting too many hops lets clients spoof it.
@@ -41,10 +49,14 @@ declare module 'fastify' {
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
+  // Every app sets its own keys: one built without keys never inherits another's (security review of Step 1.7).
+  configureAuditKeys(deps.auditKeys ?? developmentAuditKeys())
   const hops = deps.trustProxy ?? 0
   const app = Fastify({
     // Trust exactly `hops` proxies (0: use the socket address). Never `true`: that trusts any client header.
     trustProxy: (_address: string, hop: number) => hop < hops,
+    // A UUID per request (never taken from a client header): audit records carry it as their correlation id.
+    genReqId: () => randomUUID(),
     logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'] },
   })
 
@@ -83,6 +95,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       peopleRoutes({ sql: deps.identity.sql, identity, breachedPasswordCheck: deps.identity.config.breachedPasswordCheck }),
       '/v1/people',
     )
+    // The audit log: reading, export, verification and checkpoints (Step 1.7).
+    identity.authenticated(app, auditRoutes(deps.identity.sql), '/v1/audit')
     // Professional credentials and their evidence (Step 1.5 PR B).
     if (deps.documents)
       identity.authenticated(app, credentialsRoutes({ sql: deps.identity.sql, store: deps.documents, identity }), '/v1/credentials')
