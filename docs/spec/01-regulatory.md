@@ -57,7 +57,8 @@
   • The Owner names the PIC: a user holding the Superintendent / PIC role at the premises. Naming a new PIC stops selling;
     naming the person who verified the licence sends the licence back to verification. The PIC must stay in post: once
     their role there ends or they are suspended, the gate refuses sales (counter and sync replay) and selling cannot be
-    switched on until another PIC is named.
+    switched on until another PIC is named. Sync replay checks the PIC as they are when the sale is replayed, not when
+    it happened: offline sales made before a suspension but replayed after it go to review (fails safe).
   • The premises gate needs the named PIC to hold a valid credential at that premises: a Pharmacist for retail and wholesale;
     for an ADDO, an ADDO Dispenser or higher (pending the superintendent pharmacist's confirmation).
   • Selling is switched on by the Owner or the premises' General Manager only when the premises is active, the licence is
