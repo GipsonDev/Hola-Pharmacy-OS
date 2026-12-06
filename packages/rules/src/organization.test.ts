@@ -8,6 +8,7 @@ import {
   canSeeOrganizationStructure,
   canViewPremises,
   locationMustBeNonSellable,
+  locationSellableByDefault,
 } from './organization.ts'
 
 const staff = (userId: string, ...assignments: StaffAccess['assignments']): StaffAccess => ({ userId, assignments })
@@ -65,5 +66,12 @@ describe('a warehouse cannot be a selling premises (Step 1.4)', () => {
     expect(locationMustBeNonSellable({ premisesId: 'A', kind: 'Quarantine' })).toBe(true)
     expect(locationMustBeNonSellable({ premisesId: 'A', kind: 'In transit' })).toBe(true)
     expect(locationMustBeNonSellable({ premisesId: 'A', kind: 'Dispensary' })).toBe(false)
+  })
+
+  it('a receiving bay starts non-sellable but may be made sellable', () => {
+    expect(locationSellableByDefault({ premisesId: 'A', kind: 'Receiving bay' })).toBe(false)
+    expect(locationMustBeNonSellable({ premisesId: 'A', kind: 'Receiving bay' })).toBe(false)
+    expect(locationSellableByDefault({ premisesId: 'A', kind: 'Dispensary' })).toBe(true)
+    expect(locationSellableByDefault({ warehouseId: 'W', kind: 'Store' })).toBe(false)
   })
 })

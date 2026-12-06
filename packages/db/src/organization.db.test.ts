@@ -51,6 +51,43 @@ describe('selling and licence verification are not the API\'s to set (Step 1.6 o
     await expect(asA((tx) => tx`update warehouses set authorization_status = 'Verified' where id = ${ids.wh_a!}`)).rejects.toThrow(/permission denied/)
   })
 
+  it('professional credentials are read-only for the API (verifying one is the activation flow)', async () => {
+    const [u] = await owner`insert into users (organization_id, full_name) values (${ids.org_a!}, 'Pharmacist (demo)') returning id`
+    const [cred] = await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry)
+      values (${ids.org_a!}, ${u!.id}, ${ids.prem_a!}, 'Pharmacist', 'DEMO-1', 'Fictional council (demo)', 'Pending verification', '2030-12-31') returning id`
+    expect(await asA((tx) => tx`select status from professional_credentials where id = ${cred!.id}`)).toEqual([{ status: 'Pending verification' }])
+    await expect(asA((tx) => tx`update professional_credentials set status = 'Verified' where id = ${cred!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(asA((tx) => tx`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry)
+      values (${ids.org_a!}, ${u!.id}, ${ids.prem_a!}, 'Pharmacist', 'DEMO-2', 'X', 'Verified', '2030-12-31')`)).rejects.toThrow(/permission denied/)
+    await expect(asA((tx) => tx`delete from professional_credentials where id = ${cred!.id}`)).rejects.toThrow(/permission denied/)
+  })
+
+  it('a licence edited after verification needs verifying again, on every path; a verified licence has a number and expiry', async () => {
+    const verified = async () => {
+      const [p] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category, licence_status, licence_number, licence_expiry, pic_assignment, selling_enabled)
+        values (${ids.org_a!}, ${ids.le_a!}, ${'V' + randomUUID().slice(0, 6)}, 'V', 'ADDO', 'Verified', 'L-1', '2026-12-31', 'PIC (demo)', true) returning id`
+      return p!.id as string
+    }
+    const state = async (id: string) => (await owner`select licence_status::text as s, selling_enabled as selling from premises where id = ${id}`)[0]
+    // Even the migration owner, not just the API.
+    const a = await verified()
+    await owner`update premises set licence_expiry = null where id = ${a}`
+    expect(await state(a)).toEqual({ s: 'Pending verification', selling: false })
+    // Re-verifying is its own step after the edit (the activation flow, Step 1.6). A row trigger cannot
+    // tell "set to Verified again" from "left alone", so editing and re-verifying in one statement resets.
+    const b = await verified()
+    await owner`update premises set licence_expiry = '2028-12-31', licence_status = 'Verified' where id = ${b}`
+    expect(await state(b)).toEqual({ s: 'Pending verification', selling: false })
+    await owner`update premises set licence_status = 'Verified', selling_enabled = true where id = ${b}`
+    expect(await state(b)).toEqual({ s: 'Verified', selling: true })
+    // A statement that moves the status somewhere else keeps where it put it.
+    const c = await verified()
+    await owner`update premises set licence_expiry = '2025-01-01', licence_status = 'Expired / suspended' where id = ${c}`
+    expect(await state(c)).toEqual({ s: 'Expired / suspended', selling: false })
+    await expect(owner`insert into premises (organization_id, legal_entity_id, code, name, category, licence_status)
+      values (${ids.org_a!}, ${ids.le_a!}, ${'N' + randomUUID().slice(0, 6)}, 'N', 'ADDO', 'Verified')`).rejects.toThrow(/premises_verified_licence_complete/)
+  })
+
   it('structure is never deleted by the API', async () => {
     for (const table of ['premises', 'legal_entities', 'warehouses', 'stock_locations'])
       await expect(asA((tx) => tx.unsafe(`delete from ${table} where false`))).rejects.toThrow(/permission denied/)

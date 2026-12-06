@@ -4,8 +4,10 @@
  * endpoint, reason codes, exports).
  *
  * Each record stores the previous record's hash and a SHA-256 over its own canonical content, so
- * any edit, removal or reordering breaks the chain. Before/after states are stored as hashes only:
- * no personal data in the audit trail. Records are appended in the SAME transaction as the change
+ * any edit, removal or reordering breaks the chain. Before/after states are stored as hashes only,
+ * which is pseudonymous, not anonymous: a state with few possible values (a status, a TIN, a PIC
+ * name) can be confirmed by guessing and hashing. Keyed hashing (HMAC) is a Step 1.7 decision
+ * (docs/backlog.md). Records are appended in the SAME transaction as the change
  * they describe, under a per-organization lock, so the chain has one order.
  *
  * The client is shared with Drizzle (pass-through converters): timestamps go in and come back as
@@ -71,7 +73,9 @@ export async function appendAudit(tx: TransactionSql, organizationId: string, en
   const [last] = await tx`
     select chain_position, record_hash from audit_events
     where organization_id = ${organizationId} order by chain_position desc limit 1`
-  const [{ now }] = (await tx`select to_char(now() at time zone 'UTC', ${ISO.slice(1, -1)}) as now`) as unknown as [{ now: string }]
+  // clock_timestamp(), read after the lock: now() is the transaction's start, which could put a later
+  // chain position before an earlier one in time when two changes wait on the lock.
+  const [{ now }] = (await tx`select to_char(clock_timestamp() at time zone 'UTC', ${ISO.slice(1, -1)}) as now`) as unknown as [{ now: string }]
   const fields: ChainFields = {
     organizationId,
     chainPosition: last ? Number(last.chain_position) + 1 : 1,

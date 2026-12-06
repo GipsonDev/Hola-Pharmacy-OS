@@ -94,6 +94,35 @@ describe('premises (spec §4.3)', () => {
   })
 })
 
+describe('licence and PIC edits need sign-off again (security review of Step 1.4)', () => {
+  const verifiedPremises = async () => {
+    const [p] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category, licence_status, licence_number, licence_expiry, pic_assignment, selling_enabled)
+      values (${ids.org_a!}, ${ids.le_a!}, ${'V' + randomBytes(3).toString('hex')}, 'Verified branch', 'Retail Pharmacy', 'Verified', 'DEMO-LIC-9', '2026-12-31', 'Fictional PIC (demo)', true) returning id`
+    return p!.id as string
+  }
+  const patch = (id: string, body: object) => call('PATCH', `${O}/premises/${id}`, { jar: jars.owner_a!, body })
+
+  it('clearing or extending the expiry, or swapping the number, un-verifies the licence and stops selling', async () => {
+    for (const change of [{ licenceExpiry: null }, { licenceExpiry: '2030-01-01' }, { licenceNumber: 'OTHER-LIC' }]) {
+      const res = await patch(await verifiedPremises(), change)
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toMatchObject({ licenceStatus: 'Pending verification', sellingEnabled: false })
+    }
+  })
+
+  it('naming a different pharmacist-in-charge stops selling; renaming the branch changes nothing', async () => {
+    const id = await verifiedPremises()
+    expect((await patch(id, { name: 'Renamed branch', region: 'Dar es Salaam' })).json()).toMatchObject({ licenceStatus: 'Verified', sellingEnabled: true })
+    expect((await patch(id, { picAssignment: 'Someone else (demo)' })).json()).toMatchObject({ licenceStatus: 'Verified', sellingEnabled: false })
+  })
+
+  it('an impossible date is refused, not a server error', async () => {
+    const res = await patch(ids.prem_a1!, { licenceExpiry: '2026-02-31' })
+    expect(res.statusCode).toBe(400)
+    expect(res.json()).toMatchObject({ error: { code: 'invalid_body' } })
+  })
+})
+
 describe('AC-01: another organization is invisible', () => {
   it('its premises cannot be read or changed, and its legal entity cannot be used', async () => {
     expect((await call('GET', `${O}/premises/${ids.prem_a1}`, { jar: jars.owner_b! })).statusCode).toBe(404)
@@ -156,6 +185,13 @@ describe('a warehouse cannot be a selling premises (Step 1.4)', () => {
     const q = await call('POST', `${O}/locations`, { jar: jars.gm_a1!, body: { premisesId: ids.prem_a1, name: 'Q', kind: 'Quarantine' } })
     expect(q.json()).toMatchObject({ sellable: false })
   })
+
+  it('a receiving bay starts non-sellable, and may be made sellable on purpose', async () => {
+    const bay = await call('POST', `${O}/locations`, { jar: jars.gm_a1!, body: { premisesId: ids.prem_a1, name: 'Bay', kind: 'Receiving bay' } })
+    expect(bay.json()).toMatchObject({ sellable: false })
+    const id = (bay.json() as { id: string }).id
+    expect((await call('PATCH', `${O}/locations/${id}`, { jar: jars.gm_a1!, body: { sellable: true } })).json()).toMatchObject({ sellable: true })
+  })
 })
 
 describe('every change writes an audit record (hash-chained)', () => {
@@ -171,6 +207,22 @@ describe('every change writes an audit record (hash-chained)', () => {
     ])
     const result = await withTenant(api, ids.org_a!, (tx) => verifyAuditChain(tx, ids.org_a!))
     expect(result.ok).toBe(true)
+  })
+
+  it('changes racing each other still get one gap-free order, with time running forward', async () => {
+    const [o] = await owner`insert into organizations (name) values ('Chain race test') returning id`
+    const [u] = await owner`insert into users (organization_id, full_name) values (${o!.id}, 'Owner') returning id`
+    const { appendAudit } = await import('../audit/service.ts')
+    await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        withTenant(api, o!.id, (tx) => appendAudit(tx, o!.id, { actorUserId: u!.id, actorRole: 'Owner', action: 'test.race', entityType: 't', entityId: String(i) })),
+      ),
+    )
+    expect(await withTenant(api, o!.id, (tx) => verifyAuditChain(tx, o!.id))).toEqual({ ok: true, length: 6 })
+    const rows = await owner`select chain_position, occurred_at >= lag(occurred_at) over (order by chain_position) as forward
+      from audit_events where organization_id = ${o!.id} order by chain_position`
+    expect(rows.map((r) => Number(r.chain_position))).toEqual([1, 2, 3, 4, 5, 6])
+    expect(rows.slice(1).map((r) => r.forward)).toEqual([true, true, true, true, true])
   })
 
   it('a forged record breaks the chain', async () => {

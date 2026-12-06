@@ -14,7 +14,12 @@ function fail(req: FastifyRequest, reply: FastifyReply, e: unknown) {
 const invalid = (req: FastifyRequest, reply: FastifyReply) => fail(req, reply, new org.OrgError(400, 'invalid_body'))
 
 const uuid = z.string().uuid()
-const dateOrNull = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable()
+// A real calendar day: '2026-02-31' has the right shape but is not one (and Date would roll it into March).
+const isCalendarDay = (s: string) => {
+  const d = new Date(`${s}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+}
+const dateOrNull = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDay).nullable()
 const text = (max: number) => z.string().trim().min(1).max(max)
 const optText = (max: number) => z.string().trim().max(max).nullable()
 

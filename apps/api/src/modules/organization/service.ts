@@ -14,6 +14,7 @@ import {
   canSeeOrganizationStructure,
   canViewPremises,
   locationMustBeNonSellable,
+  locationSellableByDefault,
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
 import { appendAudit } from '../audit/service.ts'
@@ -253,7 +254,7 @@ export async function createLocation(
     if (!canManageLocationsAt(c.access, where)) throw new OrgError(403, 'not_permitted')
     const [r] = await t`
       insert into stock_locations (organization_id, premises_id, warehouse_id, name, kind, sellable)
-      values (${c.organizationId}, ${where.premisesId ?? null}, ${where.warehouseId ?? null}, ${input.name}, ${input.kind}, ${input.sellable ?? !mustNotSell})
+      values (${c.organizationId}, ${where.premisesId ?? null}, ${where.warehouseId ?? null}, ${input.name}, ${input.kind}, ${input.sellable ?? locationSellableByDefault({ ...where, kind: input.kind })})
       returning id, premises_id, warehouse_id, name, kind, sellable`
     const created = location(r!)
     await appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), premisesId: where.premisesId ?? null, action: 'stock_location.created', entityType: 'stock_location', entityId: created.id, after: created })

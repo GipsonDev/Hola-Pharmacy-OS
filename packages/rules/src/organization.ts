@@ -52,3 +52,11 @@ export function canManageLocationsAt(s: StaffAccess, where: { premisesId?: strin
 export function locationMustBeNonSellable(l: { warehouseId?: string; premisesId?: string; kind: string }): boolean {
   return l.warehouseId !== undefined || l.kind === 'Quarantine' || l.kind === 'In transit'
 }
+
+/**
+ * Whether a new location sells when nobody says. A receiving bay holds goods not yet checked in,
+ * so it starts non-sellable too; unlike the cases above, an Owner or GM may still choose to sell from it.
+ */
+export function locationSellableByDefault(l: { warehouseId?: string; premisesId?: string; kind: string }): boolean {
+  return !locationMustBeNonSellable(l) && l.kind !== 'Receiving bay'
+}
