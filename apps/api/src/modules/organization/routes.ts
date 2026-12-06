@@ -15,9 +15,10 @@ const invalid = (req: FastifyRequest, reply: FastifyReply) => fail(req, reply, n
 
 const uuid = z.string().uuid()
 // A real calendar day: '2026-02-31' has the right shape but is not one (and Date would roll it into March).
+// Years from 1900: Postgres has no year 0, which Date accepts.
 const isCalendarDay = (s: string) => {
   const d = new Date(`${s}T00:00:00Z`)
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s && d.getUTCFullYear() >= 1900
 }
 const dateOrNull = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDay).nullable()
 const text = (max: number) => z.string().trim().min(1).max(max)

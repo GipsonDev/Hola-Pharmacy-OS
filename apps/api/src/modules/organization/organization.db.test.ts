@@ -117,9 +117,11 @@ describe('licence and PIC edits need sign-off again (security review of Step 1.4
   })
 
   it('an impossible date is refused, not a server error', async () => {
-    const res = await patch(ids.prem_a1!, { licenceExpiry: '2026-02-31' })
-    expect(res.statusCode).toBe(400)
-    expect(res.json()).toMatchObject({ error: { code: 'invalid_body' } })
+    for (const licenceExpiry of ['2026-02-31', '0000-01-01']) {
+      const res = await patch(ids.prem_a1!, { licenceExpiry })
+      expect(res.statusCode).toBe(400)
+      expect(res.json()).toMatchObject({ error: { code: 'invalid_body' } })
+    }
   })
 })
 
