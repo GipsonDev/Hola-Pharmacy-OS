@@ -54,7 +54,12 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   role_premises_not_allowed: { en: 'This role covers the whole organization, not one premises', sw: 'Jukumu hili ni la taasisi nzima, si la tawi moja' },
   role_starts_in_past: { en: 'A role cannot start before today', sw: 'Jukumu haliwezi kuanza kabla ya leo' },
   role_ends_before_start: { en: 'A role cannot end before it starts', sw: 'Jukumu haliwezi kuisha kabla halijaanza' },
-  role_end_in_past: { en: 'A role can stop applying from today at the earliest', sw: 'Jukumu linaweza kusitishwa kuanzia leo, si kabla' },
+  role_end_in_past: {
+    en: 'A role can end today at the earliest; to stop someone working now, suspend them',
+    sw: 'Jukumu linaweza kuisha leo mapema zaidi; kumzuia mtu sasa hivi, msimamishe',
+  },
+  suspended_by_owner: { en: 'Only an Owner can lift a suspension an Owner made', sw: 'Ni Mmiliki pekee anayeweza kuondoa usimamishaji uliofanywa na Mmiliki' },
+  password_change_required: { en: 'Change your password before continuing', sw: 'Badilisha nenosiri lako kabla ya kuendelea' },
   role_already_ended:{ en: 'This role has already ended', sw: 'Jukumu hili tayari limeisha' },
   login_exists: { en: 'This user already has a login', sw: 'Mtumiaji huyu tayari ana akaunti ya kuingia' },
   staff_number_taken: { en: 'This staff number is already used in your organization', sw: 'Namba hii ya mfanyakazi tayari inatumika katika taasisi yako' },

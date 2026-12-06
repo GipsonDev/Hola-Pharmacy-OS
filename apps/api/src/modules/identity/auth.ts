@@ -163,6 +163,10 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
           throw APIError.from('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in required' })
         }
         if (PASSWORD_CHECK_PATHS.has(ctx.path)) {
+          // A required change (a password someone else chose) must really change it (review of Step 1.5 PR A).
+          const b = (ctx.body ?? {}) as { currentPassword?: unknown; newPassword?: unknown }
+          if (ctx.path === '/change-password' && typeof b.newPassword === 'string' && b.newPassword === b.currentPassword)
+            throw APIError.from('BAD_REQUEST', { code: 'PASSWORD_UNCHANGED', message: 'Choose a new password, different from the current one' })
           if ((await repo.reserveAttempt(current.user.id)) === null) {
             await burnPasswordCheck(ctx.body)
             audit.record({ action: 'auth.sign_in.refused_locked', authUserId: current.user.id, detail: { path: ctx.path } })
@@ -191,19 +195,30 @@ export function createAuth(config: AuthConfig, deps: { db: Db; repo: IdentityRep
         }
         if (PASSWORD_CHECK_PATHS.has(ctx.path)) {
           const current = await getSessionFromCtx(ctx).catch(() => null)
-          if (!current) return
+          // With revokeOtherSessions Better Auth replaces the session: the new one names the user.
+          const fresh = ctx.context.newSession
+          const userId = current?.user.id ?? (fresh ? String(fresh.user.id) : null)
+          if (!userId) return
           if (isApiError(returned)) {
             if (returned.body?.code !== 'INVALID_PASSWORD') {
               // Rejected before the current password was checked (new password too short or breached,
               // MFA already enabled…): this attempt must not count towards the lockout.
-              if ((ctx.context as Record<symbol, unknown>)[RESERVED]) await repo.releaseAttempt(current.user.id)
+              if ((ctx.context as Record<symbol, unknown>)[RESERVED]) await repo.releaseAttempt(userId)
               return
             }
-            audit.record({ action: 'auth.sign_in.failure', authUserId: current.user.id, detail: { path: ctx.path } })
-            const state = await repo.failureState(current.user.id)
-            if (state && state.locked && state.count === LOCKOUT_THRESHOLD) audit.record({ action: 'auth.lockout', authUserId: current.user.id })
+            audit.record({ action: 'auth.sign_in.failure', authUserId: userId, detail: { path: ctx.path } })
+            const state = await repo.failureState(userId)
+            if (state && state.locked && state.count === LOCKOUT_THRESHOLD) audit.record({ action: 'auth.lockout', authUserId: userId })
           } else {
-            await repo.clearFailures(current.user.id) // the password was right
+            await repo.clearFailures(userId) // the password was right
+            if (ctx.path === '/change-password') {
+              // The holder chose their own password: clear the requirement, and sign out every other
+              // session, so whoever knew the old password is out too.
+              await repo.clearPasswordChange(userId)
+              const keep = fresh ? String(fresh.session.id) : current?.session.id
+              if (keep) await repo.deleteOtherSessions(userId, keep)
+              audit.record({ action: 'auth.password.changed', authUserId: userId })
+            }
           }
           return
         }

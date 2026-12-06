@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StaffAccess } from './identity.ts'
-import { canAssignRole, canManageUser, canSeeStaff, canSeeUser, earliestLastDay, previousDay, roleAssignmentProblem } from './people.ts'
+import { canAssignRole, canLiftSuspension, canManageUser, canSeeStaff, canSeeUser, earliestLastDay, previousDay, roleAssignmentProblem } from './people.ts'
 
 const staff = (userId: string, ...assignments: StaffAccess['assignments']): StaffAccess => ({ userId, assignments })
 const owner = staff('owner', { role: 'Owner', premisesId: null })
@@ -40,6 +40,14 @@ describe('who manages staff (Step 1.5, decided 6 Dec 2026)', () => {
     expect(canManageUser(gmA, staff('new'))).toBe(false)
     expect(canManageUser(gmA, gmA)).toBe(false)
   })
+
+  it('a suspension an Owner imposed is lifted only by an Owner', () => {
+    expect(canLiftSuspension(owner, 'Owner')).toBe(true)
+    expect(canLiftSuspension(gmA, 'General Manager')).toBe(true)
+    expect(canLiftSuspension(gmA, 'Owner')).toBe(false)
+    expect(canLiftSuspension(gmA, null)).toBe(false)
+    expect(canLiftSuspension(cashierA, 'General Manager')).toBe(false)
+  })
 })
 
 describe('role assignment dates and premises', () => {
@@ -59,8 +67,8 @@ describe('role assignment dates and premises', () => {
     expect(roleAssignmentProblem({ ...ok, effectiveFrom: '2027-04-01', effectiveTo: '2027-03-30' }, today)).toBe('role_ends_before_start')
   })
 
-  it('ending today means the last day was yesterday', () => {
-    expect(earliestLastDay(today)).toBe('2027-03-09')
+  it('a role ended today still applies today (the day being traded keeps its roles)', () => {
+    expect(earliestLastDay(today)).toBe(today)
     expect(previousDay('2027-03-01')).toBe('2027-02-28')
     expect(previousDay('2028-01-01')).toBe('2027-12-31')
   })

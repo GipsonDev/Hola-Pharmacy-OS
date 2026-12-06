@@ -8,7 +8,7 @@ import * as people from './service.ts'
 function fail(req: FastifyRequest, reply: FastifyReply, e: unknown) {
   if (!(e instanceof people.PeopleError)) throw e
   const lang = preferredLang(req.headers['accept-language'])
-  return reply.status(e.status).send({ error: { code: e.code, message: errorMessage(e.code, lang) } })
+  return reply.status(e.status).send({ error: { ...e.detail, code: e.code, message: errorMessage(e.code, lang) } })
 }
 
 const uuid = z.string().uuid()

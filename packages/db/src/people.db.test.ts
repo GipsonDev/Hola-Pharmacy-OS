@@ -54,12 +54,16 @@ describe('the API never deletes people or rewrites their history', () => {
       await expect(asA((tx) => tx.unsafe(`update role_assignments set ${set} where id = $1`, [ra!.id]))).rejects.toThrow(/permission denied/)
   })
 
-  it('a role cannot start before today or end before yesterday through the API; the owner (data migration) can', async () => {
+  it('a role cannot start before today or end before today through the API; the owner (data migration) can', async () => {
     await expect(assign('2026-01-01')).rejects.toThrow(/cannot start before today/)
     const [ra] = await assign(null)
-    await expect(asA((tx) => tx`update role_assignments set effective_to = app_business_day() - 2 where id = ${ra!.id}`)).rejects.toThrow(/cannot end before today/)
-    await asA((tx) => tx`update role_assignments set effective_to = app_business_day() - 1 where id = ${ra!.id}`)
-    await expect(asA((tx) => tx`update role_assignments set effective_to = null where id = ${ra!.id}`)).rejects.toThrow(/ended role cannot be changed/)
+    // Ending "as of yesterday" would send today's earlier offline sales to review (review of PR A).
+    await expect(asA((tx) => tx`update role_assignments set effective_to = app_business_day() - 1 where id = ${ra!.id}`)).rejects.toThrow(/cannot end before today/)
+    await asA((tx) => tx`update role_assignments set effective_to = app_business_day() where id = ${ra!.id}`)
+    // Once a role's last day has passed it is history: the owner ends one yesterday, the API cannot reopen it.
+    const [old] = await owner`insert into role_assignments (organization_id, user_id, role, premises_id, effective_from, effective_to)
+      values (${ids.org_a!}, ${ids.user_a!}, 'Cashier', ${ids.prem_a!}, '2026-01-01', app_business_day() - 1) returning id`
+    await expect(asA((tx) => tx`update role_assignments set effective_to = null where id = ${old!.id}`)).rejects.toThrow(/ended role cannot be changed/)
     await owner`insert into role_assignments (organization_id, user_id, role, premises_id, effective_from)
       values (${ids.org_a!}, ${ids.user_a!}, 'PharmTech', ${ids.prem_a!}, '2026-01-01')`
   })
@@ -90,12 +94,16 @@ describe('roles and premises', () => {
 })
 
 describe('login links', () => {
-  it('once a user is linked to a login, the API cannot move or clear the link', async () => {
-    const [au] = await owner`insert into auth."user" (id, name, email, email_verified, created_at, updated_at)
-      values (${randomUUID()}, 'L', ${'l-' + randomUUID() + '@staff.hola.invalid'}, true, now(), now()) returning id`
-    const [other] = await owner`insert into auth."user" (id, name, email, email_verified, created_at, updated_at)
-      values (${randomUUID()}, 'M', ${'m-' + randomUUID() + '@staff.hola.invalid'}, true, now(), now()) returning id`
+  it('a user is linked only to a login of their organization, and the API cannot move or clear the link', async () => {
+    const code = 'pl' + randomUUID().slice(0, 6)
+    await owner`update organizations set login_code = ${code} where id = ${ids.org_a!}`
+    const login = (name: string) => owner`insert into auth."user" (id, name, email, email_verified, username, created_at, updated_at)
+      values (${randomUUID()}, ${name}, ${name + '-' + randomUUID() + '@staff.hola.invalid'}, true, ${name}, now(), now()) returning id`
+    const [au] = await login(`${code}.linked-1`)
+    const [other] = await login(`${code}.linked-2`)
+    const [foreign] = await login(`zz${code}.linked-3`)
     const [u] = await owner`insert into users (organization_id, full_name) values (${ids.org_a!}, 'Linked') returning id`
+    await expect(asA((tx) => tx`update users set auth_user_id = ${foreign!.id} where id = ${u!.id}`)).rejects.toThrow(/Login belongs to another organization/)
     await asA((tx) => tx`update users set auth_user_id = ${au!.id} where id = ${u!.id}`)
     await expect(asA((tx) => tx`update users set auth_user_id = ${other!.id} where id = ${u!.id}`)).rejects.toThrow(/login link cannot be changed/)
     await expect(asA((tx) => tx`update users set auth_user_id = null where id = ${u!.id}`)).rejects.toThrow(/login link cannot be changed/)

@@ -102,6 +102,19 @@ export async function appendAudit(tx: TransactionSql, organizationId: string, en
   return { chainPosition: fields.chainPosition, recordHash: hash }
 }
 
+/** The most recent record of an action on an entity (e.g. who imposed a suspension), or null. */
+export async function lastAuditEvent(
+  tx: TransactionSql,
+  organizationId: string,
+  where: { action: string; entityType: string; entityId: string },
+): Promise<{ actorUserId: string; actorRole: AppRole | null } | null> {
+  const [r] = await tx`
+    select actor_user_id, actor_role::text as actor_role from audit_events
+    where organization_id = ${organizationId} and action = ${where.action} and entity_type = ${where.entityType} and entity_id = ${where.entityId}
+    order by chain_position desc limit 1`
+  return r ? { actorUserId: r.actor_user_id as string, actorRole: (r.actor_role as AppRole | null) ?? null } : null
+}
+
 /** Recomputes the organization's chain; returns the first broken position, if any. */
 export async function verifyAuditChain(tx: TransactionSql, organizationId: string): Promise<{ ok: true; length: number } | { ok: false; brokenAt: number }> {
   const rows = await tx`

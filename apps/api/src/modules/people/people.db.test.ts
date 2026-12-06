@@ -84,20 +84,50 @@ afterAll(async () => {
 })
 
 const P = '/v1/people'
+const PW2 = 'my own new passphrase 42'
 type User = { id: string; status: string; login: string | null; assignments: Array<{ id: string; role: string; premisesId: string | null; effectiveFrom: string; effectiveTo: string | null }> }
+
+/** Signs in a login a manager created and replaces the manager's password with the holder's own. */
+async function firstSignIn(login: string): Promise<Jar> {
+  const jar = await session(login, false)
+  const res = await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: PW, newPassword: PW2 } })
+  expect(res.statusCode).toBe(200)
+  return jar
+}
 
 describe('creating staff', () => {
   it('an Owner creates a user with a role and a login; they can sign in and use only their premises', async () => {
     const res = await call('POST', `${P}/users`, {
       jar: jars.owner_a!,
-      body: { fullName: 'New Cashier (demo)', staffNumber: 'new-cash', password: PW, role: 'Cashier', premisesId: ids.prem_a2 },
+      body: { fullName: 'New Cashier (demo)', email: 'new.cashier@example.test', staffNumber: 'new-cash', password: PW, role: 'Cashier', premisesId: ids.prem_a2 },
     })
     expect(res.statusCode).toBe(201)
     const u = res.json() as User
     expect(u).toMatchObject({ status: 'Active', login: `p${'a' + run}.new-cash`.toLowerCase(), assignments: [{ role: 'Cashier', premisesId: ids.prem_a2, effectiveFrom: today, effectiveTo: null }] })
-    const jar = await session(u.login!, false)
+    const jar = await firstSignIn(u.login!)
     expect((await call('GET', `/v1/me/premises/${ids.prem_a2}`, { jar })).statusCode).toBe(200)
     expect((await call('GET', `/v1/me/premises/${ids.prem_a1}`, { jar })).statusCode).toBe(403)
+    // The staff email stays on the user, not on the login (login emails are unique across organizations).
+    const [a] = await owner`select email from auth."user" where username = ${u.login!}`
+    expect(a!.email).toMatch(/@staff\.hola\.invalid$/)
+  })
+
+  it('a login someone else created must have its password changed first; the change signs out other sessions', async () => {
+    const made = (await call('POST', `${P}/users`, {
+      jar: jars.owner_a!,
+      body: { fullName: 'Must change (demo)', staffNumber: 'must-change', password: PW, role: 'Cashier', premisesId: ids.prem_a1 },
+    })).json() as User
+    const jar = await session(made.login!, false)
+    const other = await session(made.login!, false) // e.g. whoever chose the password, signed in as them
+    const blocked = await call('GET', `/v1/me/premises/${ids.prem_a1}`, { jar })
+    expect(blocked.statusCode).toBe(403)
+    expect(blocked.json()).toMatchObject({ error: { code: 'password_change_required' } })
+    expect((await call('GET', '/v1/me', { jar })).json()).toMatchObject({ passwordChangeRequired: true })
+    const same = await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: PW, newPassword: PW } })
+    expect(same.statusCode).toBe(400)
+    expect((await call('POST', '/v1/auth/change-password', { jar, body: { currentPassword: PW, newPassword: PW2 } })).statusCode).toBe(200)
+    expect((await call('GET', `/v1/me/premises/${ids.prem_a1}`, { jar })).statusCode).toBe(200)
+    expect((await call('GET', '/v1/me', { jar: other })).statusCode).toBe(401)
   })
 
   it('a bad staff number or password refuses before anything is written; a taken staff number too', async () => {
@@ -169,20 +199,22 @@ describe('roles', () => {
     expect(owner.json()).toMatchObject({ error: { code: 'role_premises_not_allowed' } })
   })
 
-  it('ending a role takes effect on the next request, and cannot reach back before today', async () => {
+  it('a role ended today still applies today (the day being traded keeps its roles); it cannot reach back', async () => {
     const made = (await call('POST', `${P}/users`, {
       jar: jars.gm_a1!,
       body: { fullName: 'Short stay (demo)', staffNumber: 'short-stay', password: PW, role: 'Cashier', premisesId: ids.prem_a1 },
     })).json() as User
-    const jar = await session(made.login!, false)
-    expect((await call('GET', `/v1/me/premises/${ids.prem_a1}`, { jar })).statusCode).toBe(200)
+    const jar = await firstSignIn(made.login!)
     const aid = made.assignments[0]!.id
-    const early = await call('POST', `${P}/role-assignments/${aid}/end`, { jar: jars.gm_a1!, body: { reason: 'left', lastDay: previousDay(previousDay(today)) } })
+    const early = await call('POST', `${P}/role-assignments/${aid}/end`, { jar: jars.gm_a1!, body: { reason: 'left', lastDay: previousDay(today) } })
     expect(early.json()).toMatchObject({ error: { code: 'role_end_in_past' } })
     const ended = await call('POST', `${P}/role-assignments/${aid}/end`, { jar: jars.gm_a1!, body: { reason: 'left the branch' } })
-    expect(ended.json()).toMatchObject({ effectiveTo: previousDay(today) })
+    expect(ended.json()).toMatchObject({ effectiveTo: today })
+    expect((await call('GET', `/v1/me/premises/${ids.prem_a1}`, { jar })).statusCode).toBe(200)
+    // Once its last day has passed (here: set by the owner), the role is history: the user leaves the
+    // GM's view, and even the Owner cannot change it.
+    await owner`update role_assignments set effective_to = ${previousDay(today)}::date where id = ${aid}`
     expect((await call('GET', `/v1/me/premises/${ids.prem_a1}`, { jar })).statusCode).toBe(403)
-    // With no role left at the GM's premises the user is outside the GM's view; the Owner still sees them.
     expect((await call('POST', `${P}/role-assignments/${aid}/end`, { jar: jars.gm_a1!, body: { reason: 'again' } })).statusCode).toBe(404)
     const again = await call('POST', `${P}/role-assignments/${aid}/end`, { jar: jars.owner_a!, body: { reason: 'again' } })
     expect(again.json()).toMatchObject({ error: { code: 'role_already_ended' } })
@@ -210,10 +242,9 @@ describe('roles', () => {
       call('POST', `${P}/role-assignments/${a2Owner}/end`, { jar: jars.owner_a!, body: { reason: 'race' } }),
       call('POST', `${P}/role-assignments/${aOwner}/end`, { jar: jars.owner_a2!, body: { reason: 'race' } }),
     ])
-    // One wins. The other is refused: last_owner (409) if it got past the permission check before the
-    // winner committed, or not_permitted (403) if by then it was no longer an Owner.
+    // One wins; the other is refused (the loser's role still applies today, so it is still an Owner).
     expect([r1, r2].filter((r) => r.statusCode === 200)).toHaveLength(1)
-    expect([403, 409]).toContain([r1, r2].find((r) => r.statusCode !== 200)!.statusCode)
+    expect([r1, r2].find((r) => r.statusCode !== 200)!.json()).toMatchObject({ error: { code: 'last_owner' } })
     const [left] = await owner`select count(*)::int as n from role_assignments ra join users u on u.id = ra.user_id
       where ra.organization_id = ${ids.org_a!} and ra.role = 'Owner' and ra.effective_to is null and u.status = 'Active'`
     expect(left!.n).toBe(1)
@@ -231,6 +262,16 @@ describe('suspension', () => {
     expect((await call('GET', '/v1/me', { jar })).statusCode).toBe(401)
     expect((await call('POST', `${P}/users/${ids.user_cash_a2}/reactivate`, { jar: survivingOwner, body: { reason: 'cleared' } })).json()).toMatchObject({ status: 'Active' })
     expect((await call('GET', '/v1/me', { jar: await session(ids.login_cash_a2!, false) })).statusCode).toBe(200)
+  })
+
+  it('a suspension an Owner imposed is lifted only by an Owner; a GM lifts their own', async () => {
+    const suspend = (jar: Jar) => call('POST', `${P}/users/${ids.user_cash_a1}/suspend`, { jar, body: { reason: 'till count missing' } })
+    const lift = (jar: Jar) => call('POST', `${P}/users/${ids.user_cash_a1}/reactivate`, { jar, body: { reason: 'resolved' } })
+    expect((await suspend(survivingOwner)).statusCode).toBe(200)
+    expect((await lift(jars.gm_a1!)).json()).toMatchObject({ error: { code: 'suspended_by_owner' } })
+    expect((await lift(survivingOwner)).json()).toMatchObject({ status: 'Active' })
+    expect((await suspend(jars.gm_a1!)).statusCode).toBe(200)
+    expect((await lift(jars.gm_a1!)).json()).toMatchObject({ status: 'Active' })
   })
 })
 

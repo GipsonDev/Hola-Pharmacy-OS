@@ -7,16 +7,28 @@
  */
 import { withTenant, type Sql, type TransactionSql } from '@hola/db'
 import type { AppRole } from '@hola/domain'
-import { canAssignRole, canManageUser, canSeeStaff, canSeeUser, earliestLastDay, previousDay, roleAssignmentProblem, type StaffAccess } from '@hola/rules'
+import {
+  canAssignRole,
+  canLiftSuspension,
+  canManageUser,
+  canSeeStaff,
+  canSeeUser,
+  earliestLastDay,
+  previousDay,
+  roleAssignmentProblem,
+  type StaffAccess,
+} from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
 import type { Identity } from '../identity/routes.ts'
 import { checkStaffLogin, createStaffLogin, IdentityError } from '../identity/service.ts'
-import { appendAudit } from '../audit/service.ts'
+import { appendAudit, lastAuditEvent } from '../audit/service.ts'
 
 export class PeopleError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** Extra fields for the error body (e.g. the id of a user created before their login failed). */
+    readonly detail?: Record<string, string>,
   ) {
     super(code)
   }
@@ -114,8 +126,8 @@ async function keepAnOwner(t: TransactionSql, except: { userId?: string; assignm
 
 /** Database refusals the service did not anticipate, as API errors. */
 function dbError(e: unknown): never {
-  const code = (e as { code?: unknown })?.code
-  if (code === '42501') throw new PeopleError(404, 'premises_not_found') // trigger: premises of another organization
+  // Only the trigger's own refusal; any other permission error (e.g. a missing grant) stays a 500.
+  if ((e as { message?: unknown })?.message === 'Premises belongs to another organization') throw new PeopleError(404, 'premises_not_found')
   throw e
 }
 
@@ -210,7 +222,11 @@ export async function createUser(deps: PeopleDeps, c: Caller, input: NewUser): P
     await insertAssignment(t, c, id, a)
     return id
   })
-  await addLogin(deps, c, userId, input)
+  // The user and role are committed; if the login still fails, say which user to give a login to
+  // (POST /users/:id/login) so a retry does not create the user twice.
+  await addLogin(deps, c, userId, input).catch((e) => {
+    throw e instanceof PeopleError ? new PeopleError(e.status, e.code, { userId }) : e
+  })
   return getUser(deps, c, userId)
 }
 
@@ -218,11 +234,17 @@ export async function createUser(deps: PeopleDeps, c: Caller, input: NewUser): P
 export async function createLogin(deps: PeopleDeps, c: Caller, id: string, input: { staffNumber: string; password: string }): Promise<UserView> {
   const u = await withTenant(deps.sql, c.organizationId, (t) => manageableUser(t, c, id))
   if (u.login) throw new PeopleError(409, 'login_exists')
-  await addLogin(deps, c, id, { ...input, fullName: u.fullName, email: u.email })
+  await addLogin(deps, c, id, { ...input, fullName: u.fullName })
   return getUser(deps, c, id)
 }
 
-async function addLogin(deps: PeopleDeps, c: Caller, userId: string, input: { staffNumber: string; password: string; fullName: string; email?: string | null | undefined }) {
+/**
+ * The login's holder must change the password at first sign-in: whoever creates it knows it
+ * (security review of PR A, decided 6 Dec 2026). The staff email is NOT put on the login: login
+ * emails are unique across organizations, so it would reveal or block addresses used elsewhere;
+ * the login gets the never-mailed placeholder and the email stays on the user.
+ */
+async function addLogin(deps: PeopleDeps, c: Caller, userId: string, input: { staffNumber: string; password: string; fullName: string }) {
   const loginDeps = { ...deps.identity, breachedPasswordCheck: deps.breachedPasswordCheck }
   const created = await createStaffLogin(loginDeps, {
     organizationId: c.organizationId,
@@ -230,7 +252,7 @@ async function addLogin(deps: PeopleDeps, c: Caller, userId: string, input: { st
     staffNumber: input.staffNumber,
     name: input.fullName,
     password: input.password,
-    ...(input.email ? { email: input.email } : {}),
+    passwordChangeRequired: true,
   }).catch(identityError)
   await withTenant(deps.sql, c.organizationId, (t) =>
     appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), action: 'user.login_created', entityType: 'user', entityId: userId, after: { login: created.login } }),
@@ -261,6 +283,11 @@ export async function setUserStatus(deps: PeopleDeps, c: Caller, id: string, sta
     const u = await manageableUser(t, c, id)
     if (u.status === status) return null
     if (status === 'Suspended') await keepAnOwner(t, { userId: id })
+    else {
+      // A suspension an Owner imposed (e.g. during an investigation) is lifted only by an Owner.
+      const imposed = await lastAuditEvent(t, c.organizationId, { action: 'user.suspended', entityType: 'user', entityId: id })
+      if (!canLiftSuspension(c.access, imposed?.actorRole ?? null)) throw new PeopleError(403, 'suspended_by_owner')
+    }
     const [r] = await t`update users set status = ${status} where id = ${id} returning auth_user_id`
     await appendAudit(t, c.organizationId, {
       actorUserId: c.userId,

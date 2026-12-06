@@ -21,6 +21,8 @@ export type Caller = {
   access: StaffAccess
   roles: AppRole[]
   mfa: { required: boolean; enabled: boolean }
+  /** The login's password was chosen by someone else and must be changed before anything else. */
+  passwordChangeRequired: boolean
   sessionExpiresAt: Date
   /** Set when the request also carries a valid token of an ACTIVE terminal (ADR 0004 §2). */
   terminal?: { id: string; premisesId: string; registerCode: string; label: string }
@@ -39,6 +41,8 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** Reachable by a user who still has to enrol in MFA (only "who am I"). */
     allowMfaPending?: boolean
+    /** Reachable by a user who still has to replace a password someone else chose (only "who am I"). */
+    allowPasswordChangePending?: boolean
     /** Needs a signed-in user AND a verified, active terminal at a premises they may use. */
     requireTerminal?: boolean
   }
@@ -98,12 +102,18 @@ export function makeAuthenticate(deps: {
       access,
       roles,
       mfa: { required: requiresMfa(roles), enabled: s.user.twoFactorEnabled === true },
+      passwordChangeRequired: login.passwordChangeRequired,
       sessionExpiresAt: new Date(s.session.expiresAt),
     }
     req.caller = caller
 
     if (caller.mfa.required && !caller.mfa.enabled && !req.routeOptions.config.allowMfaPending) {
       return sendError(reply, 403, 'mfa_enrolment_required', 'Set up two-step verification before continuing')
+    }
+    // A password someone else chose (an Owner or GM created the login): change it first (review of Step 1.5 PR A).
+    // The change itself is a Better Auth endpoint (/v1/auth/change-password), outside this hook.
+    if (login.passwordChangeRequired && !req.routeOptions.config.allowPasswordChangePending) {
+      return sendError(reply, 403, 'password_change_required', 'Change your password before continuing')
     }
 
     const auth = req.headers.authorization

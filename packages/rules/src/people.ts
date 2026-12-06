@@ -70,11 +70,21 @@ export function roleAssignmentProblem(
 }
 
 /**
- * The earliest last day an assignment may be given when it is ended today: yesterday, so the role
- * stops applying from today. Earlier days have been traded and are not rewritten.
+ * The earliest last day an assignment may be given when it is ended today: today. Offline sales are
+ * checked by business day, so ending a role "from today" would send that day's earlier sales to
+ * review (security review of PR A, decided 6 Dec 2026). To cut someone off at once, suspend them.
  */
 export function earliestLastDay(today: string): string {
-  return previousDay(today)
+  return today
+}
+
+/**
+ * Lifting a suspension: an Owner always; a General Manager only one a General Manager imposed
+ * (decided 6 Dec 2026). `suspendedBy` is the role recorded with the suspension; unknown → Owner only.
+ */
+export function canLiftSuspension(actor: StaffAccess, suspendedBy: AppRole | null): boolean {
+  if (has(actor, 'Owner')) return true
+  return has(actor, 'General Manager') && suspendedBy === 'General Manager'
 }
 
 /** The day before a YYYY-MM-DD day. */

@@ -64,7 +64,16 @@ export async function checkStaffLogin(
 
 export async function createStaffLogin(
   deps: Deps,
-  input: { organizationId: string; userId: string; staffNumber: string; name: string; password: string; email?: string },
+  input: {
+    organizationId: string
+    userId: string
+    staffNumber: string
+    name: string
+    password: string
+    email?: string
+    /** Set when someone other than the holder chose the password: they must change it before anything else. */
+    passwordChangeRequired?: boolean
+  },
 ): Promise<{ authUserId: string; login: string }> {
   const { login } = await checkStaffLogin(deps, input)
   if (!(await deps.repo.tenantUserExistsUnlinked(input.organizationId, input.userId)))
@@ -81,6 +90,8 @@ export async function createStaffLogin(
     throw e
   }
   try {
+    // Before the login is usable (linked), so there is no moment it works without the flag.
+    if (input.passwordChangeRequired) await deps.repo.requirePasswordChange(user.id)
     await ctx.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: await ctx.password.hash(input.password) })
     if (!(await deps.repo.linkAuthUser(input.organizationId, input.userId, user.id))) throw new IdentityError(409, 'already_linked', 'User already has a login')
   } catch (e) {

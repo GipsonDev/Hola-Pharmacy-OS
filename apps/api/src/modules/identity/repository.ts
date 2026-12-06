@@ -12,7 +12,7 @@ export const LOCKOUT_MINUTES = 15
 export const RECOVERY_THRESHOLD = 5
 export const RECOVERY_LOCK_MINUTES = 60
 
-export type LoginContext = { userId: string; organizationId: string; status: 'Active' | 'Suspended' }
+export type LoginContext = { userId: string; organizationId: string; status: 'Active' | 'Suspended'; passwordChangeRequired: boolean }
 
 export function identityRepository(sql: Sql) {
   return {
@@ -27,8 +27,25 @@ export function identityRepository(sql: Sql) {
 
     /** The only tenant lookup that happens before a tenant is known (SECURITY DEFINER, migration 0002). */
     async loginContext(authUserId: string): Promise<LoginContext | null> {
-      const [row] = await sql`select user_id, organization_id, status from app_login_context(${authUserId})`
-      return row ? { userId: row.user_id, organizationId: row.organization_id, status: row.status } : null
+      const [row] = await sql`
+        select l.user_id, l.organization_id, l.status, coalesce(a.password_change_required, false) as pcr
+        from app_login_context(${authUserId}) l left join auth."user" a on a.id = ${authUserId}`
+      return row ? { userId: row.user_id, organizationId: row.organization_id, status: row.status, passwordChangeRequired: row.pcr === true } : null
+    },
+
+    /** A login whose password someone else chose: its holder must change it first (review of Step 1.5 PR A). */
+    async requirePasswordChange(authUserId: string): Promise<void> {
+      await sql`update auth."user" set password_change_required = true where id = ${authUserId}`
+    },
+
+    async clearPasswordChange(authUserId: string): Promise<void> {
+      await sql`update auth."user" set password_change_required = false where id = ${authUserId}`
+    },
+
+    /** Ends every other session of a user (after a password change: whoever knew the old one is signed out). */
+    async deleteOtherSessions(authUserId: string, keepSessionId: string): Promise<number> {
+      const rows = await sql`delete from auth.session where user_id = ${authUserId} and id <> ${keepSessionId} returning 1`
+      return rows.length
     },
 
     async access(organizationId: string, userId: string): Promise<StaffAccess> {
