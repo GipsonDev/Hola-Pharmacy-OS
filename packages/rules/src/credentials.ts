@@ -1,4 +1,4 @@
-import type { CredentialDesignation, ProfessionalCredential } from '@hola/domain'
+import { CREDENTIAL_DESIGNATIONS, type CredentialDesignation, type PremisesCategory, type ProfessionalCredential } from '@hola/domain'
 import { isCalendarDay } from './dates.ts'
 import { rolesAtPremises, type StaffAccess } from './identity.ts'
 
@@ -8,7 +8,16 @@ import { rolesAtPremises, type StaffAccess } from './identity.ts'
  * the premises AND a valid Pharmacist credential there. Days are business days (YYYY-MM-DD,
  * Africa/Dar_es_Salaam).
  */
-export type CredentialFacts = ProfessionalCredential & { userId: string; designation: CredentialDesignation }
+export type CredentialFacts = ProfessionalCredential
+
+/**
+ * The designations the named PIC must hold at a premises (decided 6 Dec 2026, pending the superintendent
+ * pharmacist's confirmation): a Pharmacist for retail and wholesale; for an ADDO, an ADDO Dispenser or higher.
+ * Mirrored by premises_required_designations() in migration 0014.
+ */
+export function requiredPicDesignations(category: PremisesCategory): ReadonlySet<CredentialDesignation> {
+  return new Set(category === 'ADDO' ? CREDENTIAL_DESIGNATIONS : ['Pharmacist'])
+}
 
 const has = (s: StaffAccess, role: string) => s.assignments.some((a) => a.role === role)
 

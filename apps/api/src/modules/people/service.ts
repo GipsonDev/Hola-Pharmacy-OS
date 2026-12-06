@@ -174,6 +174,20 @@ function identityError(e: unknown): never {
   throw e
 }
 
+/**
+ * For naming a premises' PIC (Step 1.6): the user's name if they are Active and hold the Superintendent /
+ * PIC role at that premises today, otherwise null. Inside the caller's transaction.
+ */
+export async function picCandidate(t: TransactionSql, userId: string, premisesId: string): Promise<{ fullName: string } | null> {
+  const [r] = await t`
+    select u.full_name from users u
+    where u.id = ${userId} and u.status = 'Active' and exists (
+      select 1 from role_assignments ra
+      where ra.user_id = u.id and ra.role = 'Superintendent / PIC' and ra.premises_id = ${premisesId}
+        and ra.effective_from <= app_business_day() and (ra.effective_to is null or ra.effective_to >= app_business_day()))`
+  return r ? { fullName: r.full_name as string } : null
+}
+
 // ---------------------------------------------------------------- reads
 export async function listUsers(deps: PeopleDeps, c: Caller): Promise<UserView[]> {
   if (!canSeeStaff(c.access)) throw new PeopleError(403, 'not_permitted')

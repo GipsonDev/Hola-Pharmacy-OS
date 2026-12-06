@@ -1,15 +1,21 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { errorMessage, LOCATION_KINDS, PREMISES_CATEGORIES, preferredLang } from '@hola/domain'
+import { errorMessage, LOCATION_KINDS, OBLIGATION_KINDS, PREMISES_CATEGORIES, preferredLang } from '@hola/domain'
 import type { Sql as DbSql } from '@hola/db'
 import { callerOf } from '../identity/caller.ts'
+import type { Identity } from '../identity/routes.ts'
+import { DocumentError } from '../documents/service.ts'
+import type { DocumentStore } from '../documents/store.ts'
+import { registerUploadRoute } from '../documents/upload.ts'
 import * as org from './service.ts'
+import * as activation from './activation.ts'
 
 /** Error in the caller's language (Accept-Language: sw → Kiswahili, otherwise English). */
 function fail(req: FastifyRequest, reply: FastifyReply, e: unknown) {
-  if (!(e instanceof org.OrgError)) throw e
+  if (!(e instanceof org.OrgError) && !(e instanceof DocumentError)) throw e
   const lang = preferredLang(req.headers['accept-language'])
-  return reply.status(e.status).send({ error: { code: e.code, message: errorMessage(e.code, lang) } })
+  const detail = e instanceof org.OrgError ? e.detail : undefined
+  return reply.status(e.status).send({ error: { ...detail, code: e.code, message: errorMessage(e.code, lang) } })
 }
 const invalid = (req: FastifyRequest, reply: FastifyReply) => fail(req, reply, new org.OrgError(400, 'invalid_body'))
 
@@ -57,10 +63,28 @@ const newLocation = z
   .refine((v) => (v.premisesId === undefined) !== (v.warehouseId === undefined), 'exactly one of premisesId, warehouseId')
 const locationChange = z.object({ name: text(80).optional(), sellable: z.boolean().optional() }).strict()
 
+// Activation (Step 1.6). Verifying names exactly what the verifier checked.
+const seenLicence = z
+  .object({
+    licenceNumber: z.string().trim().min(1).max(60),
+    licenceExpiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDay),
+    evidenceDocumentId: uuid,
+  })
+  .strict()
+const reason = z.object({ reason: z.string().trim().min(3).max(200) }).strict()
+const picChoice = z.object({ userId: uuid }).strict()
+const newObligation = z
+  .object({ kind: z.enum(OBLIGATION_KINDS), title: text(160), dueOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDay) })
+  .strict()
+const completion = z.object({ note: z.string().trim().max(500).optional() }).strict()
+
 const idParam = (req: FastifyRequest) => uuid.safeParse((req.params as { id?: string }).id)
 
+/** For licence evidence (raw upload and download); without it those two routes are not served. */
+export type OrganizationRouteExtras = { store: DocumentStore; identity: Pick<Identity, 'authenticate' | 'originGuard'> }
+
 /** Routes under /v1/organization; registered behind the identity caller hook (signed in, MFA where required). */
-export function organizationRoutes(sql: DbSql): FastifyPluginAsync {
+export function organizationRoutes(sql: DbSql, extras?: OrganizationRouteExtras): FastifyPluginAsync {
   return async (app) => {
     const handle =
       <T>(schema: z.ZodType<T> | null, run: (req: FastifyRequest, body: T, id: string | undefined) => Promise<unknown>, opts: { id?: boolean; status?: number } = {}) =>
@@ -102,5 +126,44 @@ export function organizationRoutes(sql: DbSql): FastifyPluginAsync {
 
     app.post('/locations', handle(newLocation, (req, b) => org.createLocation(sql, callerOf(req), b), { status: 201 }))
     app.patch('/locations/:id', handle(locationChange, (req, b, id) => org.updateLocation(sql, callerOf(req), id!, b), { id: true }))
+
+    // ---------------------------------------------------------------- activation (Step 1.6, AC-03)
+    const lang = (req: FastifyRequest) => preferredLang(req.headers['accept-language'])
+    app.get('/premises/:id/readiness', handle(null, (req, _b, id) => activation.readiness(sql, callerOf(req), id!, lang(req)), { id: true }))
+    app.post('/premises/:id/licence/verify', handle(seenLicence, (req, b, id) => activation.verifyLicence(sql, callerOf(req), id!, b), { id: true }))
+    app.post('/premises/:id/licence/suspend', handle(reason, (req, b, id) => activation.suspendLicence(sql, callerOf(req), id!, b.reason), { id: true }))
+    app.post('/premises/:id/pic', handle(picChoice, (req, b, id) => activation.namePic(sql, callerOf(req), id!, b.userId), { id: true }))
+    app.post('/premises/:id/selling/enable', handle(null, (req, _b, id) => activation.enableSelling(sql, callerOf(req), id!, lang(req)), { id: true }))
+    app.post('/premises/:id/selling/disable', handle(reason, (req, b, id) => activation.disableSelling(sql, callerOf(req), id!, b.reason), { id: true }))
+    app.get('/premises/:id/obligations', handle(null, (req, _b, id) => activation.complianceRegister(sql, callerOf(req), id!), { id: true }))
+    app.post('/premises/:id/obligations', handle(newObligation, (req, b, id) => activation.addObligation(sql, callerOf(req), id!, b), { id: true, status: 201 }))
+    app.post('/obligations/:id/complete', handle(completion, (req, b, id) => activation.completeObligation(sql, callerOf(req), id!, b), { id: true }))
+
+    if (extras) {
+      const deps = { sql, store: extras.store }
+      app.get('/premises/:id/licence-evidence', async (req, reply) => {
+        const p = idParam(req)
+        if (!p.success) return fail(req, reply, new org.OrgError(404, 'not_found'))
+        try {
+          const file = await activation.licenceEvidence(deps, callerOf(req), p.data)
+          const ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }[file.contentType]
+          return reply
+            .header('content-type', file.contentType)
+            .header('x-content-type-options', 'nosniff')
+            .header('cache-control', 'no-store')
+            .header('content-disposition', `attachment; filename="licence.${ext}"`)
+            .header('content-security-policy', "default-src 'none'; sandbox")
+            .send(file.bytes)
+        } catch (e) {
+          return fail(req, reply, e)
+        }
+      })
+      // The raw file is the body (PDF, JPEG or PNG; at most 10 MB).
+      registerUploadRoute(app, '/premises/:id/licence-evidence', extras.identity, fail, async (req, reply, type, bytes) => {
+        const p = idParam(req)
+        if (!p.success) throw new org.OrgError(404, 'not_found')
+        return reply.status(201).send(await activation.attachLicenceEvidence(deps, callerOf(req), p.data, type, bytes))
+      })
+    }
   }
 }

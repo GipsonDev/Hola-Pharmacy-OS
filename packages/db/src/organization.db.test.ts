@@ -45,8 +45,9 @@ describe('selling and licence verification are not the API\'s to set (Step 1.6 o
     expect(p).toEqual({ selling_enabled: false, licence_status: 'Evidence required' })
     await expect(asA((tx) => tx`insert into premises (organization_id, legal_entity_id, code, name, category, selling_enabled)
       values (${ids.org_a!}, ${ids.le_a!}, ${'S' + randomUUID().slice(0, 6)}, 'Sneaky', 'ADDO', true)`)).rejects.toThrow(/permission denied/)
-    await expect(asA((tx) => tx`update premises set selling_enabled = true where id = ${ids.prem_a!}`)).rejects.toThrow(/permission denied/)
-    await expect(asA((tx) => tx`update premises set licence_status = 'Verified' where id = ${ids.prem_a!}`)).rejects.toThrow(/permission denied/)
+    // Step 1.6 grants the column; the activation trigger refuses a premises that is not ready.
+    await expect(asA((tx) => tx`update premises set selling_enabled = true where id = ${ids.prem_a!}`)).rejects.toThrow(/not ready/)
+    await expect(asA((tx) => tx`update premises set licence_status = 'Verified' where id = ${ids.prem_a!}`)).rejects.toThrow(/verified with evidence/)
     await expect(asA((tx) => tx`update premises set category = 'Wholesale Pharmacy' where id = ${ids.prem_a!}`)).rejects.toThrow(/permission denied/)
     await expect(asA((tx) => tx`update warehouses set authorization_status = 'Verified' where id = ${ids.wh_a!}`)).rejects.toThrow(/permission denied/)
   })

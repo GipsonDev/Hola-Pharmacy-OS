@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import type { BatchBalance, Premises, ProfessionalCredential, RuleVersion } from '@hola/domain'
 import {
   premisesActivationIssues,
+  sellingBlockers,
   canUsePremises,
   canApprove,
   stockBuckets,
@@ -26,9 +27,10 @@ const ready: Premises = {
   licenceStatus: 'Verified',
   licenceExpiry: '2027-11-30',
   picAssignment: 'Fictional PIC',
+  picUserId: 'pic',
   sellingEnabled: true,
 }
-const credential: ProfessionalCredential = { premisesId: 'mlg', status: 'Verified', expiry: '2027-11-30' }
+const credential: ProfessionalCredential = { userId: 'pic', premisesId: 'mlg', designation: 'Pharmacist', status: 'Verified', expiry: '2027-11-30' }
 
 describe('premises activation gate (AC-03, AC-04)', () => {
   it('allows a fully ready premises', () => {
@@ -41,7 +43,7 @@ describe('premises activation gate (AC-03, AC-04)', () => {
   })
   it('blocks an expired licence, a blank PIC and selling switched off', () => {
     const issues = premisesActivationIssues(
-      { ...ready, licenceExpiry: '2026-01-01', picAssignment: '  ', sellingEnabled: false },
+      { ...ready, licenceExpiry: '2026-01-01', picUserId: null, sellingEnabled: false },
       [credential],
       AT,
     ).join(';')
@@ -71,6 +73,23 @@ describe('premises activation gate (AC-03, AC-04)', () => {
   it('impossible expiry dates never count', () => {
     expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2027-02-30' }], AT).join()).toMatch(/credential/)
     expect(premisesActivationIssues({ ...ready, licenceExpiry: '2027-02-30' }, [credential], AT).join()).toMatch(/licence/)
+  })
+  it('AC-03: only the named PIC\'s own credential counts, of the designation the category requires (Step 1.6)', () => {
+    // Someone else's credential at the premises does not satisfy the gate.
+    expect(premisesActivationIssues(ready, [{ ...credential, userId: 'cashier' }], AT).join()).toMatch(/credential/)
+    // Retail and wholesale need a Pharmacist.
+    expect(premisesActivationIssues(ready, [{ ...credential, designation: 'Pharmaceutical Technologist' }], AT).join()).toMatch(/credential/)
+    expect(premisesActivationIssues({ ...ready, category: 'Wholesale Pharmacy' }, [{ ...credential, designation: 'ADDO Dispenser' }], AT).join()).toMatch(/credential/)
+    // An ADDO: an ADDO Dispenser or higher.
+    for (const designation of ['ADDO Dispenser', 'Pharmaceutical Assistant', 'Pharmaceutical Technologist', 'Pharmacist'] as const)
+      expect(premisesActivationIssues({ ...ready, category: 'ADDO' }, [{ ...credential, designation }], AT)).toEqual([])
+  })
+  it('AC-03: selling may be switched on only when every other item is ready and the premises is active', () => {
+    expect(sellingBlockers({ ...ready, sellingEnabled: false }, [credential], AT)).toEqual([])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, licenceStatus: 'Pending verification' }, [credential], AT)).toEqual(['licence_not_verified'])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, licenceExpiry: '2026-11-30' }, [credential], AT)).toEqual(['licence_expired'])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, picUserId: null }, [credential], AT)).toEqual(['pic_not_named', 'pic_credential_missing'])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, status: 'Inactive' }, [], AT)).toEqual(['premises_inactive', 'pic_credential_missing'])
   })
   it('blocks when no premises is selected', () => {
     expect(premisesActivationIssues(undefined, [credential], AT)).toHaveLength(1)

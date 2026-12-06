@@ -30,7 +30,10 @@ export type Premises = {
   licenceStatus: LicenceStatus
   /** ISO date (YYYY-MM-DD) */
   licenceExpiry: string | null
+  /** The PIC's name as recorded (display). */
   picAssignment: string | null
+  /** The named PIC: a user holding the Superintendent / PIC role here (Step 1.6). The gate uses this. */
+  picUserId: string | null
   sellingEnabled: boolean
 }
 
@@ -41,7 +44,9 @@ export const CREDENTIAL_DESIGNATIONS = ['Pharmacist', 'Pharmaceutical Technologi
 export type CredentialDesignation = (typeof CREDENTIAL_DESIGNATIONS)[number]
 
 export type ProfessionalCredential = {
+  userId: string
   premisesId: string
+  designation: CredentialDesignation
   status: CredentialStatus
   /** ISO date (YYYY-MM-DD) */
   expiry: string

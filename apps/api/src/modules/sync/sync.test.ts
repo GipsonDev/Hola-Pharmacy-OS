@@ -19,6 +19,7 @@ const premises: Premises = {
   licenceStatus: 'Verified',
   licenceExpiry: '2030-01-01',
   picAssignment: 'Fictional PIC',
+  picUserId: 'pic',
   sellingEnabled: true,
 }
 
@@ -30,7 +31,7 @@ function setup(overrides: Partial<Premises> = {}) {
     terminalPremisesId: MLG,
     terminalEnrolledAt: '2026-01-01T00:00:00.000Z',
     loadPremises: async () => ({ ...premises, ...overrides }),
-    loadCredentials: async () => [{ premisesId: MLG, status: 'Verified', expiry: '2030-01-01' }],
+    loadCredentials: async () => [{ userId: 'pic', premisesId: MLG, designation: 'Pharmacist', status: 'Verified', expiry: '2030-01-01' }],
     loadActor: async () => ({
       inOrganization: true,
       statusAtOccurredAt: 'Active',
