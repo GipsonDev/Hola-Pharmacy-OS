@@ -19,10 +19,19 @@ export class IdentityError extends Error {
 
 type Deps = { auth: Auth; repo: IdentityRepository; audit: AuthAudit; breachedPasswordCheck: boolean }
 
-/** Postgres unique_violation (23505), however deep the adapter wrapped it. */
+/** Better Auth's own "already taken" checks run before the insert and throw these instead. */
+const TAKEN_CODES = new Set(['USERNAME_IS_ALREADY_TAKEN', 'USER_ALREADY_EXISTS', 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL'])
+
+/**
+ * The login is already taken: a Postgres unique_violation (23505) however deep the adapter wrapped
+ * it, or Better Auth's own pre-insert check (whichever loses a race of two creates).
+ */
 function isUniqueViolation(e: unknown): boolean {
-  for (let cur: unknown = e, depth = 0; cur && depth < 5; cur = (cur as { cause?: unknown }).cause, depth++)
+  for (let cur: unknown = e, depth = 0; cur && depth < 5; cur = (cur as { cause?: unknown }).cause, depth++) {
     if ((cur as { code?: unknown }).code === '23505') return true
+    const code = (cur as { body?: { code?: unknown } }).body?.code
+    if (typeof code === 'string' && TAKEN_CODES.has(code)) return true
+  }
   return false
 }
 

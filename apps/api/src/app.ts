@@ -56,7 +56,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   })
 
   app.register(healthRoutes)
-  app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })
 
   if (deps.identity) {
     const audit = deps.identity.audit ?? logAuthAudit(app.log)
@@ -65,8 +64,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     app.decorate('identity', identity)
     registerIdentity(app, identity, { breachedPasswordCheck: deps.identity.config.breachedPasswordCheck })
     if (terminals) registerTerminalRoutes(app, identity, terminals.serviceDeps)
+    // Offline sync needs a signed-in user AND an active terminal (Step 1.3).
+    if (deps.sync.requireTerminal) identity.authenticated(app, async (s) => s.register(syncRoutes, { deps: deps.sync }), '/v1/sync')
+    else app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })
   } else {
     app.decorate('identity', null)
+    if (deps.sync.requireTerminal) throw new Error('sync.requireTerminal needs the identity module')
+    app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })
   }
   return app
 }

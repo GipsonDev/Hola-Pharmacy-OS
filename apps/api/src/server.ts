@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url'
 import { createDb } from '@hola/db'
 import { buildApp } from './app.ts'
-import { inMemorySyncStore } from './modules/sync/store.ts'
+import { postgresSyncStore } from './modules/sync/repository.ts'
+import { syncCallerFromRequest } from './modules/sync/caller.ts'
 import { parseTerminalKeys } from './modules/terminals/tokens.ts'
 
 try {
@@ -27,8 +28,8 @@ const app = buildApp({
   trustProxy,
   // Terminal token keys "kid:base64url-secret,…": the first signs, all verify (rotation, ADR 0004).
   terminals: { keys: parseTerminalKeys(required('TERMINAL_JWT_KEYS')) },
-  // TODO(phase-1 Step 1.3 / PR C): Postgres sync store, and authenticate with the terminal token.
-  sync: { store: inMemorySyncStore(), authenticate: async () => null },
+  // Offline sync: Postgres store, caller = signed-in user + active terminal (Step 1.3).
+  sync: { store: postgresSyncStore(client), authenticate: syncCallerFromRequest(client), requireTerminal: true },
   identity: {
     sql: client,
     config: {
