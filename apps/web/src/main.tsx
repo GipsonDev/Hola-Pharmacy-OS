@@ -1,29 +1,17 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { RouterProvider } from '@tanstack/react-router'
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { t } from './i18n.ts'
+import './i18n/index.ts'
+import './index.css'
+import { makeApp } from './router.tsx'
 
-/** Placeholder back-office shell. Screens are built module by module (see docs/backlog). */
-function App() {
-  const [api, setApi] = useState('…')
-  useEffect(() => {
-    fetch('/health')
-      .then((r) => r.json())
-      .then((b: { status: string }) => setApi(b.status))
-      .catch(() => setApi('unreachable'))
-  }, [])
-  return (
-    <main style={{ fontFamily: 'system-ui', padding: 24 }}>
-      <h1>{t('appName')}</h1>
-      <p>{t('backOffice')}</p>
-      <p>
-        {t('apiStatus')}: {api}
-      </p>
-    </main>
-  )
-}
+const { queryClient, router } = makeApp()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   </StrictMode>,
 )
