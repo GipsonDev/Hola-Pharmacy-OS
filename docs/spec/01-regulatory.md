@@ -65,6 +65,20 @@
  Record superintendent / pharmacist-in-charge assignment, effective dates, cover arrangements, professional approvals and
  unresolved exceptions. Commercial ownership and professional accountability are distinct.
 
+ As built (Phase 1 Step 1.5, decided 6 Dec 2026; migration 0012):
+  • Designations: Pharmacist, Pharmaceutical Technologist, Pharmaceutical Assistant, ADDO Dispenser (pending confirmation
+    by the superintendent pharmacist).
+  • A credential is recorded Pending verification by its holder, an Owner or a General Manager of its premises, with
+    evidence (PDF, JPEG or PNG, at most 10 MB). It is verified by a Superintendent / PIC who holds a valid Pharmacist
+    credential, never by its holder; the Owner verifies only while the organization has no such verifier (the first one).
+    A Verified credential records its verifier, the time and the evidence.
+  • Valid = Verified and before its expiry day. Changing any detail sends it back to verification. A suspension (by an
+    Owner or a verifier) is final: a new credential is recorded instead.
+  • Restricted dispensing needs the Superintendent / PIC role at the premises AND a valid Pharmacist credential held at
+    that premises (AC-04). A Cashier, Owner or General Manager never qualifies by role.
+  • Evidence is visible to the holder, Owners, General Managers of the premises and Superintendents / PICs; each viewing is
+    audited.
+
  3.4 Regulatory change management
   • Maintain source register, issuing authority, publication/effective date and last-checked date.
 

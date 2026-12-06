@@ -4,6 +4,7 @@ import { buildApp } from './app.ts'
 import { postgresSyncStore } from './modules/sync/repository.ts'
 import { syncCallerFromRequest } from './modules/sync/caller.ts'
 import { parseTerminalKeys } from './modules/terminals/tokens.ts'
+import { localDocumentStore } from './modules/documents/store.ts'
 
 try {
   process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url))) // local development
@@ -24,8 +25,14 @@ const { client } = createDb(required('API_DATABASE_URL'), { max: 10 })
 const trustProxy = Number(process.env.TRUST_PROXY ?? 0)
 if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROXY must be the number of reverse proxies in front of the API (0 if none)')
 
+// Credential evidence: a local folder for development. Production uses object storage (S3-compatible,
+// Phase 6 deployment), so a production start without it configured is refused.
+const documentsDir = process.env.DOCUMENTS_DIR || (production ? null : fileURLToPath(new URL('../../../var/documents', import.meta.url)))
+if (!documentsDir) throw new Error('DOCUMENTS_DIR is not set: production evidence storage must be configured explicitly (see .env.example)')
+
 const app = buildApp({
   trustProxy,
+  documents: localDocumentStore(documentsDir),
   // Terminal token keys "kid:base64url-secret,…": the first signs, all verify (rotation, ADR 0004).
   terminals: { keys: parseTerminalKeys(required('TERMINAL_JWT_KEYS')) },
   // Offline sync: Postgres store, caller = signed-in user + active terminal (Step 1.3).

@@ -3,7 +3,7 @@
  * back office and POS (screens). The Kiswahili is a DRAFT: have a native speaker check it before
  * the pilot.
  */
-import type { AppRole, LicenceStatus, PremisesCategory } from './types.ts'
+import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory } from './types.ts'
 
 export type Lang = 'en' | 'sw'
 export type Label = Readonly<Record<Lang, string>>
@@ -68,6 +68,32 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   password_too_short: { en: 'Password must be at least 10 characters', sw: 'Nenosiri liwe na angalau herufi 10' },
   password_compromised: { en: 'This password appears in known data breaches; choose another', sw: 'Nenosiri hili limeonekana katika uvujaji wa taarifa; chagua jingine' },
   organization_login_code_missing: { en: 'Set the organization login code before creating logins', sw: 'Weka msimbo wa kuingia wa taasisi kabla ya kuunda akaunti' },
+  // credentials and evidence (Step 1.5 PR B)
+  credential_not_found: { en: 'Credential not found', sw: 'Cheti cha kitaaluma hakikupatikana' },
+  document_not_found: { en: 'Document not found', sw: 'Hati haikupatikana' },
+  evidence_required: { en: 'Attach evidence before the credential can be verified', sw: 'Ambatisha ushahidi kabla cheti hakijathibitishwa' },
+  evidence_in_use: { en: 'This document is already the evidence of another credential', sw: 'Hati hii tayari ni ushahidi wa cheti kingine' },
+  credential_expired: { en: 'This credential has expired', sw: 'Cheti hiki kimeisha muda wake' },
+  credential_not_pending: { en: 'Only a credential pending verification can be verified', sw: 'Ni cheti kinachosubiri uthibitisho pekee kinachoweza kuthibitishwa' },
+  credential_suspended: { en: 'A suspended credential cannot be changed; record a new one', sw: 'Cheti kilichosimamishwa hakiwezi kubadilishwa; sajili kipya' },
+  cannot_verify_own: { en: 'You cannot verify your own credential', sw: 'Huwezi kuthibitisha cheti chako mwenyewe' },
+  unsupported_document_type: { en: 'Upload a PDF, JPEG or PNG file', sw: 'Pakia faili la PDF, JPEG au PNG' },
+  document_too_large: { en: 'The file is larger than 10 MB', sw: 'Faili ni kubwa kuliko MB 10' },
+  document_type_mismatch: { en: 'The file content does not match its type', sw: 'Maudhui ya faili hayalingani na aina yake' },
+}
+
+export const CREDENTIAL_DESIGNATION_LABELS: Readonly<Record<CredentialDesignation, Label>> = {
+  Pharmacist: { en: 'Pharmacist', sw: 'Mfamasia' },
+  'Pharmaceutical Technologist': { en: 'Pharmaceutical Technologist', sw: 'Mteknolojia wa Dawa' },
+  'Pharmaceutical Assistant': { en: 'Pharmaceutical Assistant', sw: 'Msaidizi wa Famasia' },
+  'ADDO Dispenser': { en: 'ADDO Dispenser', sw: 'Mtoa Dawa wa DLDM' },
+}
+
+export const CREDENTIAL_STATUS_LABELS: Readonly<Record<CredentialStatus, Label>> = {
+  'Pending verification': { en: 'Pending verification', sw: 'Inasubiri uthibitisho' },
+  Verified: { en: 'Verified', sw: 'Imethibitishwa' },
+  Expired: { en: 'Expired', sw: 'Imeisha muda' },
+  Suspended: { en: 'Suspended', sw: 'Imesimamishwa' },
 }
 
 export const APP_ROLE_LABELS: Readonly<Record<AppRole, Label>> = {

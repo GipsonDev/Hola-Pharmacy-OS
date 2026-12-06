@@ -51,12 +51,12 @@ describe('selling and licence verification are not the API\'s to set (Step 1.6 o
     await expect(asA((tx) => tx`update warehouses set authorization_status = 'Verified' where id = ${ids.wh_a!}`)).rejects.toThrow(/permission denied/)
   })
 
-  it('professional credentials are read-only for the API (verifying one is the activation flow)', async () => {
+  it('the API cannot verify a credential without a verifier and evidence, create one Verified, or delete one (0012)', async () => {
     const [u] = await owner`insert into users (organization_id, full_name) values (${ids.org_a!}, 'Pharmacist (demo)') returning id`
     const [cred] = await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry)
       values (${ids.org_a!}, ${u!.id}, ${ids.prem_a!}, 'Pharmacist', 'DEMO-1', 'Fictional council (demo)', 'Pending verification', '2030-12-31') returning id`
     expect(await asA((tx) => tx`select status from professional_credentials where id = ${cred!.id}`)).toEqual([{ status: 'Pending verification' }])
-    await expect(asA((tx) => tx`update professional_credentials set status = 'Verified' where id = ${cred!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(asA((tx) => tx`update professional_credentials set status = 'Verified' where id = ${cred!.id}`)).rejects.toThrow(/professional_credentials_verified_complete/)
     await expect(asA((tx) => tx`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry)
       values (${ids.org_a!}, ${u!.id}, ${ids.prem_a!}, 'Pharmacist', 'DEMO-2', 'X', 'Verified', '2030-12-31')`)).rejects.toThrow(/permission denied/)
     await expect(asA((tx) => tx`delete from professional_credentials where id = ${cred!.id}`)).rejects.toThrow(/permission denied/)
