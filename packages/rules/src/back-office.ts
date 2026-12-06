@@ -9,12 +9,23 @@ import { canSeeStaff } from './people.ts'
  * refuse: every screen's data is still checked by the API (CLAUDE.md non-negotiable 5).
  */
 
-export type BackOfficeSection = 'home' | 'organization' | 'people' | 'audit'
+export type BackOfficeSection = 'home' | 'organization' | 'premises' | 'people' | 'audit'
+
+/**
+ * The premises screens (details, activation, Compliance Register): an Owner, and a General Manager or
+ * Superintendent / PIC for the premises they are assigned to. Counter roles work at the counter.
+ */
+export function canSeePremisesAdmin(s: StaffAccess): boolean {
+  return s.assignments.some(
+    (a) => a.role === 'Owner' || ((a.role === 'General Manager' || a.role === 'Superintendent / PIC') && a.premisesId !== null),
+  )
+}
 
 /** Navigation entries, in display order. */
 export function backOfficeSections(s: StaffAccess): BackOfficeSection[] {
   const sections: BackOfficeSection[] = ['home']
   if (canSeeOrganizationStructure(s)) sections.push('organization')
+  if (canSeePremisesAdmin(s)) sections.push('premises')
   if (canSeeStaff(s)) sections.push('people')
   if (auditScope(s) !== null) sections.push('audit')
   return sections
@@ -33,6 +44,24 @@ export function premisesChoice(s: StaffAccess): PremisesChoice {
   if (usable.some((a) => !locksPremises(a.role))) return { kind: 'any' }
   const premisesIds = [...new Set(usable.flatMap((a) => (a.premisesId === null ? [] : [a.premisesId])))]
   return premisesIds.length ? { kind: 'assigned', premisesIds } : { kind: 'none' }
+}
+
+/**
+ * Who may be named pharmacist-in-charge of a premises: an active user holding the Superintendent / PIC
+ * role there today (mirrors the API's picCandidate; the API decides). `today` is the business day.
+ */
+export function picCandidates<U extends { status: string; assignments: ReadonlyArray<{ role: string; premisesId: string | null; effectiveFrom: string; effectiveTo: string | null }> }>(
+  users: ReadonlyArray<U>,
+  premisesId: string,
+  today: string,
+): U[] {
+  return users.filter(
+    (u) =>
+      u.status === 'Active' &&
+      u.assignments.some(
+        (a) => a.role === 'Superintendent / PIC' && a.premisesId === premisesId && a.effectiveFrom <= today && (a.effectiveTo === null || a.effectiveTo >= today),
+      ),
+  )
 }
 
 /** Whether a premises remembered from an earlier visit may still be selected. */

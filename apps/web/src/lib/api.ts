@@ -8,6 +8,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly path = '',
+    /** Extra fields of the error body, e.g. `reasons` when selling cannot be switched on. */
+    readonly detail: Record<string, unknown> = {},
   ) {
     super(message)
   }
@@ -17,22 +19,30 @@ export class ApiError extends Error {
  * Same-origin JSON requests (the dev server proxies /v1 to the API). The session cookie goes with
  * every request; the browser adds the Origin header the API's CSRF guard checks on writes.
  */
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; file?: File } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', 'Accept-Language': i18next.language }
-  if (init.body !== undefined) headers['Content-Type'] = 'application/json'
+  let body: BodyInit | undefined
+  if (init.file) {
+    // Raw upload: the file is the body, its type the content type (the API checks the bytes too).
+    headers['Content-Type'] = init.file.type || 'application/octet-stream'
+    body = init.file
+  } else if (init.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(init.body)
+  }
   const res = await fetch(path, {
-    method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
+    method: init.method ?? (body === undefined ? 'GET' : 'POST'),
     headers,
     credentials: 'same-origin',
-    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    ...(body === undefined ? {} : { body }),
   })
   const text = await res.text()
   const data: unknown = text ? safeJson(text) : null
   if (!res.ok) {
     // Our routes answer { error: { code, message } }; Better Auth answers { code, message }.
-    const d = (data ?? {}) as { error?: { code?: string; message?: string }; code?: string; message?: string }
+    const d = (data ?? {}) as { error?: { code?: string; message?: string } & Record<string, unknown>; code?: string; message?: string }
     const code = d.error?.code ?? d.code ?? `http_${res.status}`
-    throw new ApiError(res.status, code, d.error?.message ?? d.message ?? res.statusText, path)
+    throw new ApiError(res.status, code, d.error?.message ?? d.message ?? res.statusText, path, d.error ?? {})
   }
   return data as T
 }

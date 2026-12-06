@@ -1,71 +1,6 @@
-import { QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setLanguage } from './i18n/index.ts'
-import type { Me } from './lib/api.ts'
-import { makeApp } from './router.tsx'
-
-const P1 = { id: '00000000-0000-4000-8000-000000000001', code: 'MLG', name: 'Malangali' }
-const P2 = { id: '00000000-0000-4000-8000-000000000002', code: 'MBY', name: 'Mbeya' }
-
-const me = (over: Partial<Me> = {}): Me => ({
-  user: { id: 'u1', name: 'Rehema Joseph', username: 'hola.cashier01' },
-  organizationId: 'o1',
-  roles: ['Cashier'],
-  assignments: [{ role: 'Cashier', premisesId: P1.id }],
-  mfa: { required: false, enabled: false },
-  passwordChangeRequired: false,
-  sessionExpiresAt: '2026-12-07T00:00:00Z',
-  ...over,
-})
-
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-
-type Handler = (method: string, body: unknown) => Response
-let routes: Record<string, Handler>
-let calls: Array<{ path: string; method: string; body: unknown }>
-
-// The router restores scroll position; jsdom does not implement scrolling.
-window.scrollTo = () => {}
-
-beforeEach(async () => {
-  localStorage.clear()
-  await setLanguage('en')
-  calls = []
-  routes = {}
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (path: string, init: RequestInit = {}) => {
-      const method = init.method ?? 'GET'
-      const body = init.body ? JSON.parse(String(init.body)) : undefined
-      calls.push({ path, method, body })
-      const h = routes[path]
-      return h ? h(method, body) : json(404, { error: { code: 'not_found', message: 'Not found' } })
-    }),
-  )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
-
-async function open(path: string) {
-  const { queryClient, router } = makeApp({ history: createMemoryHistory({ initialEntries: [path] }), retry: 0 })
-  render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
-  await act(() => router.load())
-  return Object.assign(router, { queryClient })
-}
-
-const signedInAs = (m: Me, premises = [P1]) => {
-  routes['/v1/me'] = () => json(200, m)
-  routes['/v1/organization/premises'] = () => json(200, premises)
-}
+import { act, fireEvent, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { calls, json, me, open, P1, P2, routes, signedInAs } from './test/harness.tsx'
 
 describe('sign-in', () => {
   it('signed out, every page leads to sign-in', async () => {
@@ -152,7 +87,7 @@ describe('the shell', () => {
     signedInAs(me({ roles: ['Owner'], assignments: [{ role: 'Owner', premisesId: null }], mfa: { required: true, enabled: true } }), [P1, P2])
     await open('/organization')
     const nav = await screen.findByRole('navigation', { name: 'Main menu' })
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Overview', 'Organization setup', 'People', 'Audit log'])
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Overview', 'Organization setup', 'Premises', 'People', 'Audit log'])
     expect(await screen.findByRole('heading', { name: 'Organization setup' })).toBeTruthy()
     expect(((await screen.findByLabelText('Premises')) as HTMLSelectElement).disabled).toBe(false)
   })
@@ -164,11 +99,11 @@ describe('the shell', () => {
     const before = document.body.textContent
     fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'sw' } })
     const nav = await screen.findByRole('navigation', { name: 'Menyu kuu' })
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Muhtasari', 'Mipangilio ya shirika', 'Wafanyakazi', 'Kumbukumbu za ukaguzi'])
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Muhtasari', 'Mipangilio ya taasisi', 'Matawi', 'Wafanyakazi', 'Kumbukumbu za ukaguzi'])
     expect(document.documentElement.lang).toBe('sw')
     expect(localStorage.getItem('hola.language')).toBe('sw')
     // No English text from the shell is left (names, codes and the product name are not translated).
-    for (const english of ['Overview', 'Organization setup', 'People', 'Audit log', 'Back office', 'Choose a premises', 'Welcome', 'Workspace'])
+    for (const english of ['Overview', 'Organization setup', 'Premises', 'People', 'Audit log', 'Back office', 'Choose a premises', 'Welcome', 'Workspace', 'Owner'])
       expect(document.body.textContent, english).not.toContain(english)
     expect(before).toContain('Overview')
   })

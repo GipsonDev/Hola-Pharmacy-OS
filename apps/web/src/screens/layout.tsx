@@ -1,6 +1,6 @@
 import { backOfficeSections, type BackOfficeSection } from '@hola/rules'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { Building2, LayoutDashboard, LogOut, Menu, Network, ScrollText, Users, X, type LucideIcon } from 'lucide-react'
+import { Building2, LayoutDashboard, LogOut, Menu, Network, ScrollText, Store, Users, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Brand } from '../components/brand.tsx'
 import { LanguageSwitch } from '../components/language-switch.tsx'
@@ -8,14 +8,15 @@ import { Button } from '../components/ui/button.tsx'
 import { NativeSelect } from '../components/ui/input.tsx'
 import { useT } from '../i18n/index.ts'
 import type { Me } from '../lib/api.ts'
+import { useLabels } from '../lib/labels.ts'
 import { access, PremisesProvider, usePremises } from '../lib/premises.tsx'
 import { useSignOut } from '../lib/sign-out.ts'
 import { cn } from '../lib/utils.ts'
 
-export const SECTION_PATH = { home: '/', organization: '/organization', people: '/people', audit: '/audit' } as const satisfies Record<BackOfficeSection, string>
-const SECTION_ICON: Record<BackOfficeSection, LucideIcon> = { home: LayoutDashboard, organization: Network, people: Users, audit: ScrollText }
+export const SECTION_PATH = { home: '/', organization: '/organization', premises: '/premises', people: '/people', audit: '/audit' } as const satisfies Record<BackOfficeSection, string>
+const SECTION_ICON: Record<BackOfficeSection, LucideIcon> = { home: LayoutDashboard, organization: Network, premises: Store, people: Users, audit: ScrollText }
 const GROUPS: Array<{ label: 'nav.workspace' | 'nav.governance'; sections: BackOfficeSection[] }> = [
-  { label: 'nav.workspace', sections: ['home', 'organization'] },
+  { label: 'nav.workspace', sections: ['home', 'organization', 'premises'] },
   { label: 'nav.governance', sections: ['people', 'audit'] },
 ]
 
@@ -30,6 +31,7 @@ const initials = (name: string) =>
 function Navigation({ me, onNavigate }: { me: Me; onNavigate: () => void }) {
   const t = useT()
   const allowed = new Set(backOfficeSections(access(me)))
+  const labels = useLabels()
   const signOut = useSignOut()
   return (
     <div className="flex h-full flex-col">
@@ -74,7 +76,7 @@ function Navigation({ me, onNavigate }: { me: Me; onNavigate: () => void }) {
           <span className="block truncate text-xs font-semibold" title={t('nav.signedInAs', { name: me.user.name })}>
             {me.user.name}
           </span>
-          <span className="block truncate text-[11px] text-muted-foreground">{me.roles.join(' · ')}</span>
+          <span className="block truncate text-[11px] text-muted-foreground">{[...new Set(me.roles)].map(labels.role).join(' · ')}</span>
         </span>
         <Button variant="ghost" size="icon" onClick={() => void signOut()} title={t('nav.signOut')} aria-label={t('nav.signOut')}>
           <LogOut aria-hidden />

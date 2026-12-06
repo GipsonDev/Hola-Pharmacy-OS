@@ -1,10 +1,10 @@
 import { backOfficeSections, type BackOfficeSection } from '@hola/rules'
-import { useSuspenseQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Card, CardContent } from '../components/ui/card.tsx'
 import { useT } from '../i18n/index.ts'
-import { access, usePremises } from '../lib/premises.tsx'
-import { meQuery } from '../lib/session.ts'
+import { access, useMe, usePremises } from '../lib/premises.tsx'
+import { OrganizationSetup } from './organization.tsx'
+import { PremisesDetail, PremisesList } from './premises.tsx'
 
 function PageTitle({ title, intro }: { title: string; intro: string }) {
   return (
@@ -18,18 +18,18 @@ function PageTitle({ title, intro }: { title: string; intro: string }) {
 /** Hides a section the role cannot use. The API refuses its data anyway (non-negotiable 5). */
 function Allowed({ section, children }: { section: BackOfficeSection; children: ReactNode }) {
   const t = useT()
-  const { data: me } = useSuspenseQuery(meQuery)
-  if (!me || !backOfficeSections(access(me)).includes(section)) return <p role="alert" className="text-sm text-muted-foreground">{t('pages.forbidden')}</p>
+  const me = useMe()
+  if (!backOfficeSections(access(me)).includes(section)) return <p role="alert" className="text-sm text-muted-foreground">{t('pages.forbidden')}</p>
   return children
 }
 
 export function HomePage() {
   const t = useT()
-  const { data: me } = useSuspenseQuery(meQuery)
+  const me = useMe()
   const { selected } = usePremises()
   return (
     <>
-      <PageTitle title={t('pages.home.title')} intro={t('pages.home.intro', { name: me?.user.name ?? '' })} />
+      <PageTitle title={t('pages.home.title')} intro={t('pages.home.intro', { name: me.user.name })} />
       <Card>
         <CardContent className="text-sm">
           {selected ? t('pages.home.premises', { premises: `${selected.code} · ${selected.name}` }) : t('pages.home.noPremises')}
@@ -39,21 +39,50 @@ export function HomePage() {
   )
 }
 
-function Placeholder({ section }: { section: Exclude<BackOfficeSection, 'home'> }) {
+function Page({ section, children }: { section: Exclude<BackOfficeSection, 'home'>; children: ReactNode }) {
   const t = useT()
   return (
     <Allowed section={section}>
       <PageTitle title={t(`pages.${section}.title`)} intro={t(`pages.${section}.intro`)} />
-      <Card>
-        <CardContent className="text-sm text-muted-foreground">{t('pages.soon')}</CardContent>
-      </Card>
+      {children}
     </Allowed>
   )
 }
 
-export const OrganizationPage = () => <Placeholder section="organization" />
-export const PeoplePage = () => <Placeholder section="people" />
-export const AuditPage = () => <Placeholder section="audit" />
+function Soon() {
+  const t = useT()
+  return (
+    <Card>
+      <CardContent className="text-sm text-muted-foreground">{t('pages.soon')}</CardContent>
+    </Card>
+  )
+}
+
+export const OrganizationPage = () => (
+  <Page section="organization">
+    <OrganizationSetup />
+  </Page>
+)
+export const PremisesPage = () => (
+  <Page section="premises">
+    <PremisesList />
+  </Page>
+)
+export const PremisesDetailPage = ({ premisesId }: { premisesId: string }) => (
+  <Page section="premises">
+    <PremisesDetail premisesId={premisesId} />
+  </Page>
+)
+export const PeoplePage = () => (
+  <Page section="people">
+    <Soon />
+  </Page>
+)
+export const AuditPage = () => (
+  <Page section="audit">
+    <Soon />
+  </Page>
+)
 
 export function NotFoundPage() {
   const t = useT()
