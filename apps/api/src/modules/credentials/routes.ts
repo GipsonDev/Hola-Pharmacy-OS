@@ -54,7 +54,7 @@ const seenCredential = z
     evidenceDocumentId: uuid,
   })
   .strict()
-const suspension =z.object({ reason: z.string().trim().min(3).max(200) }).strict()
+const suspension = z.object({ reason: z.string().trim().min(3).max(200) }).strict()
 const listQuery = z.object({ userId: uuid.optional(), premisesId: uuid.optional() }).strict()
 const authorityQuery = z.object({ premisesId: uuid }).strict()
 
@@ -118,7 +118,9 @@ export function credentialsRoutes(deps: CredentialsRouteDeps): FastifyPluginAsyn
       // (database lookups) in preParsing, which runs after every onRequest hook and before the body is
       // parsed. So an anonymous client can neither make the API buffer 10 MB nor flood session lookups.
       // (The scope's preHandler hooks run origin and session again, after parsing.)
-      await scope.register(rateLimit, { global: true, max: 30, timeWindow: '1 minute' })
+      // global: false and the limit on the route itself: the plugin is not encapsulated, so a global
+      // limit would land on the whole credentials plugin. Route-level onRequest still runs before preParsing.
+      await scope.register(rateLimit, { global: false })
       scope.addHook('preParsing', async (req, reply, payload) => {
         await deps.identity.originGuard.call(scope, req, reply)
         if (!reply.sent) await deps.identity.authenticate.call(scope, req, reply)
@@ -132,7 +134,7 @@ export function credentialsRoutes(deps: CredentialsRouteDeps): FastifyPluginAsyn
         if (e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || e.code === 'FST_ERR_CTP_EMPTY_TYPE') return fail(req, reply, new DocumentError(415, 'unsupported_document_type'))
         throw error
       })
-      scope.post('/evidence', async (req, reply) => {
+      scope.post('/evidence', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
         const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
         const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
         try {
