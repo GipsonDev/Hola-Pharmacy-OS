@@ -6,6 +6,8 @@ import { logAuthAudit } from './modules/identity/audit.ts'
 import { buildTerminals, registerTerminalRoutes, type TerminalsDeps } from './modules/terminals/routes.ts'
 import { organizationRoutes } from './modules/organization/routes.ts'
 import { peopleRoutes } from './modules/people/routes.ts'
+import { credentialsRoutes } from './modules/credentials/routes.ts'
+import type { DocumentStore } from './modules/documents/store.ts'
 
 /**
  * Modular monolith: one Fastify plugin per spec domain under src/modules/<domain>.
@@ -22,6 +24,8 @@ export type AppDeps = {
   identity?: IdentityDeps
   /** POS terminal enrolment and tokens (ADR 0004 §2). Needs identity. */
   terminals?: TerminalsDeps
+  /** Where uploaded evidence is kept (Step 1.5 PR B). Credentials routes are served only with it. Needs identity. */
+  documents?: DocumentStore
   /**
    * How many reverse proxies to trust for the client address (Fastify trustProxy). Leave unset
    * when the API is reached directly; set to the exact hop count behind a proxy. Rate limits key
@@ -74,6 +78,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       peopleRoutes({ sql: deps.identity.sql, identity, breachedPasswordCheck: deps.identity.config.breachedPasswordCheck }),
       '/v1/people',
     )
+    // Professional credentials and their evidence (Step 1.5 PR B).
+    if (deps.documents)
+      identity.authenticated(app, credentialsRoutes({ sql: deps.identity.sql, store: deps.documents, identity }), '/v1/credentials')
     // Offline sync needs a signed-in user AND an active terminal (Step 1.3).
     if (deps.sync.requireTerminal) identity.authenticated(app, async (s) => s.register(syncRoutes, { deps: deps.sync }), '/v1/sync')
     else app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })

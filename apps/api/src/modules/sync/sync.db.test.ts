@@ -3,7 +3,7 @@
  * terminal post events; the API runs as the non-superuser API role.
  * Covers AC-01, AC-02, AC-18, AC-23, the actor rule and the owner's conditions a–c.
  */
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createDb, ensureApiLoginRole, withTenant } from '@hola/db'
 import { uuidv7 } from '@hola/domain'
@@ -107,8 +107,12 @@ beforeAll(async () => {
   // The status history records the server time of creation (0007); backdate it for the fixtures.
   await owner`update user_status_changes set changed_at = ${past.toISOString()}::timestamptz where user_id in (select id from users where organization_id = ${ids.org_a!} or organization_id = ${ids.org_b!})`
   // A verified credential for the PIC at a1 (premises gate).
-  await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry)
-    values (${ids.org_a!}, ${ids.user_pic_a1!}, ${ids.prem_a1!}, 'Pharmacist', 'DEMO-0001', 'Fictional council (demo)', 'Verified', '2030-12-31')`
+  // A Verified credential names its verifier and evidence (0012).
+  const evidenceId = randomUUID()
+  await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
+    values (${evidenceId}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'0'.repeat(64)}, ${ids.org_a! + '/' + evidenceId}, ${ids.user_pic_a1!})`
+  await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
+    values (${ids.org_a!}, ${ids.user_pic_a1!}, ${ids.prem_a1!}, 'Pharmacist', 'DEMO-0001', 'Fictional council (demo)', 'Verified', '2030-12-31', ${evidenceId}, ${ids.user_owner_a!})`
   // Suspension history (written by the users trigger; backdated here for the test).
   await owner`insert into user_status_changes (organization_id, user_id, status, changed_at)
     values (${ids.org_a!}, ${ids.user_susp_before!}, 'Suspended', ${new Date(Date.now() - 2 * DAY).toISOString()}::timestamptz)`

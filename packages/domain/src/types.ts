@@ -36,6 +36,10 @@ export type Premises = {
 
 export type CredentialStatus = 'Pending verification' | 'Verified' | 'Expired' | 'Suspended'
 
+/** Professional designations (§3.3), separate from app roles. Pending superintendent confirmation. */
+export const CREDENTIAL_DESIGNATIONS = ['Pharmacist', 'Pharmaceutical Technologist', 'Pharmaceutical Assistant', 'ADDO Dispenser'] as const
+export type CredentialDesignation = (typeof CREDENTIAL_DESIGNATIONS)[number]
+
 export type ProfessionalCredential = {
   premisesId: string
   status: CredentialStatus

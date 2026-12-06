@@ -133,6 +133,40 @@ export const roleAssignments = pgTable('role_assignments', {
   effectiveTo: date('effective_to'),
 })
 
+// 0001, 0012: professional credentials (§3.3, AC-04)
+export const professionalCredentials = pgTable('professional_credentials', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  designation: text('designation')
+    .$type<'Pharmacist' | 'Pharmaceutical Technologist' | 'Pharmaceutical Assistant' | 'ADDO Dispenser'>()
+    .notNull(),
+  registrationNumber: text('registration_number').notNull(),
+  issuingAuthority: text('issuing_authority').notNull(),
+  status: text('status').$type<'Pending verification' | 'Verified' | 'Expired' | 'Suspended'>().notNull(),
+  expiry: date('expiry').notNull(),
+  /** 0001; superseded by verifiedAt (0012), no longer written. */
+  verifiedOn: date('verified_on'),
+  evidenceDocumentId: uuid('evidence_document_id'),
+  verifiedBy: uuid('verified_by'),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0012: uploaded documents (credential evidence); the bytes live in a DocumentStore
+export const documents = pgTable('documents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  kind: text('kind').$type<'Credential evidence'>().notNull(),
+  contentType: text('content_type').$type<'application/pdf' | 'image/jpeg' | 'image/png'>().notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: text('sha256').notNull(),
+  storageKey: text('storage_key').notNull().unique(),
+  uploadedBy: uuid('uploaded_by').notNull(),
+  uploadedAt: timestamp('uploaded_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 // 0003: POS terminals (ADR 0004 §2)
 export const terminals = pgTable('terminals', {
   id: uuid('id').primaryKey().defaultRandom(),
