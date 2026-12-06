@@ -22,7 +22,7 @@ function absorb(jar: Jar, res: LightMyRequestResponse) {
 }
 
 export function client(app: () => FastifyInstance, origin: string) {
-  const call = async (method: 'GET' | 'POST', path: string, opts: { jar?: Jar; body?: object; token?: string; on?: FastifyInstance } = {}) => {
+  const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, opts: { jar?: Jar; body?: object; token?: string; on?: FastifyInstance } = {}) => {
     const res = await (opts.on ?? app()).inject({
       method,
       url: path,

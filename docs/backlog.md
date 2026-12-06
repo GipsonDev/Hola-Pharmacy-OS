@@ -31,10 +31,11 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 
 - [ ] ADR 0004: authentication (library choice, sessions, MFA for Owner, device enrolment and offline tokens)
 - [ ] Postgres-backed `SyncStore` and repositories; API connects as a non-superuser role
-- [ ] Organization, legal entity, premises, warehouse, stock location CRUD with audit (AC-01, AC-02)
+- [x] Organization, legal entity, premises, warehouse, stock location CRUD with audit (AC-01, AC-02). API only; screens come with the back-office shell. Kiswahili messages are drafts for native-speaker review
 - [ ] Users, role assignments, professional credentials with evidence upload (AC-04)
 - [ ] Premises activation flow and readiness checklist screen; Compliance Register obligations (AC-03)
-- [ ] Audit service writing hash-chained `audit_events` (AC-27)
+- [ ] Audit service writing hash-chained `audit_events` (AC-27). Minimal append and verify done in Step 1.4; still to do: verification endpoint, reason codes, exports, and whether before/after hashes become keyed (HMAC) so low-variety states cannot be guessed (security review of Step 1.4)
+- [ ] Step 1.6 activation flow: re-grant only what it needs on `professional_credentials` (0009 made it read-only for the API) and re-verify a licence in its own statement after any licence or PIC edit: 0009's trigger resets `licence_status` to Pending verification and `selling_enabled` to false whenever the licence or PIC changes, unless the same statement moves them to a different value (setting `Verified` again in the edit statement still resets). A PIC change turns selling off but leaves the licence Verified: the activation flow must treat it as needing sign-off again. Before any real data: check no premises is Verified without a licence number and expiry, then `VALIDATE CONSTRAINT premises_verified_licence_complete` in a migration (until then such a row cannot be edited: 23514)
 - [ ] Back-office shell: TanStack Router, Tailwind + shadcn/ui, English/Kiswahili switch, "Viewing as" for demos only in non-production
 
 ## Phase 2 — Catalogue, rules & ledger (to 9 Apr 2027) · Gate G2

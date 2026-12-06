@@ -82,8 +82,8 @@ beforeAll(async () => {
     ids[`org_${org}`] = o!.id
     for (const p of org === 'a' ? ['a1', 'a2'] : ['b1']) {
       // Ready to sell (premises gate): licence verified and in date, PIC named, selling enabled.
-      const [pr] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category, licence_status, licence_expiry, pic_assignment, selling_enabled)
-        values (${o!.id}, ${le!.id}, ${p.toUpperCase() + run}, ${'Premises ' + p}, 'Retail Pharmacy', 'Verified', '2030-12-31', 'Fictional PIC (demo)', true) returning id`
+      const [pr] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category, licence_status, licence_number, licence_expiry, pic_assignment, selling_enabled)
+        values (${o!.id}, ${le!.id}, ${p.toUpperCase() + run}, ${'Premises ' + p}, 'Retail Pharmacy', 'Verified', 'DEMO-LIC', '2030-12-31', 'Fictional PIC (demo)', true) returning id`
       ids[`prem_${p}`] = pr!.id
     }
   }
