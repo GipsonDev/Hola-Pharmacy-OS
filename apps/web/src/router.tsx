@@ -13,7 +13,7 @@ import { ApiError } from './lib/api.ts'
 import { meQuery, sessionChanged, STAGE_PATH, stageOf, type Stage } from './lib/session.ts'
 import { ChangePasswordScreen, EnrolScreen, SignInScreen, VerifyScreen } from './screens/auth.tsx'
 import { ShellLayout } from './screens/layout.tsx'
-import { AuditPage, HomePage, NotFoundPage, OrganizationPage, PeoplePage } from './screens/pages.tsx'
+import { AuditPage, HomePage, NotFoundPage, OrganizationPage, PeoplePage, PremisesDetailPage, PremisesPage } from './screens/pages.tsx'
 
 /**
  * Routes are defined in code (no generated route tree). Each route sends a session to the screen
@@ -65,6 +65,15 @@ function Shell() {
 const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: 'shell', beforeLoad: only('ready'), component: Shell })
 const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: '/', component: HomePage })
 const organizationRoute = createRoute({ getParentRoute: () => shellRoute, path: '/organization', component: OrganizationPage })
+const premisesRoute = createRoute({ getParentRoute: () => shellRoute, path: '/premises', component: PremisesPage })
+const premisesDetailRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/premises/$premisesId',
+  component: function PremisesDetailRoute() {
+    const { premisesId } = premisesDetailRoute.useParams()
+    return <PremisesDetailPage key={premisesId} premisesId={premisesId} />
+  },
+})
 const peopleRoute = createRoute({ getParentRoute: () => shellRoute, path: '/people', component: PeoplePage })
 const auditRoute = createRoute({ getParentRoute: () => shellRoute, path: '/audit', component: AuditPage })
 
@@ -73,7 +82,7 @@ export const routeTree = rootRoute.addChildren([
   verifyRoute,
   passwordRoute,
   twoStepRoute,
-  shellRoute.addChildren([homeRoute, organizationRoute, peopleRoute, auditRoute]),
+  shellRoute.addChildren([homeRoute, organizationRoute, premisesRoute, premisesDetailRoute, peopleRoute, auditRoute]),
 ])
 
 export function makeRouter(queryClient: QueryClient, history?: RouterHistory) {

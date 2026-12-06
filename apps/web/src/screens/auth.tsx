@@ -2,12 +2,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { LogOut } from 'lucide-react'
 import QRCode from 'qrcode'
-import { useEffect, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Brand } from '../components/brand.tsx'
 import { LanguageSwitch } from '../components/language-switch.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx'
-import { Input, Label } from '../components/ui/input.tsx'
+import { Field } from '../components/ui/field.tsx'
 import { useT } from '../i18n/index.ts'
 import { ApiError, auth, fetchMe } from '../lib/api.ts'
 import { meQuery, STAGE_PATH, stageOf } from '../lib/session.ts'
@@ -56,20 +56,6 @@ function AuthFrame({ title, description, signedIn = false, children }: { title: 
           <CardContent>{children}</CardContent>
         </Card>
       </main>
-    </div>
-  )
-}
-
-function Field({ id, label, hint, ...input }: { id: string; label: string; hint?: string } & ComponentProps<typeof Input>) {
-  return (
-    <div className="grid gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} aria-describedby={hint ? `${id}-hint` : undefined} {...input} />
-      {hint ? (
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          {hint}
-        </p>
-      ) : null}
     </div>
   )
 }

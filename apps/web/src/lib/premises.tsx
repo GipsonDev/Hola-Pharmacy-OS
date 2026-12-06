@@ -1,7 +1,8 @@
 import { canSelectPremises, premisesChoice, type StaffAccess } from '@hola/rules'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { fetchPremises, type Me, type PremisesSummary } from './api.ts'
+import { meQuery } from './session.ts'
 
 /**
  * The premises the back office is working at. Staff pick only among their assigned premises
@@ -27,6 +28,13 @@ const remembered = (userId: string): string | null => {
 }
 
 export const access = (me: Me): StaffAccess => ({ userId: me.user.id, assignments: me.assignments })
+
+/** The signed-in person, inside the shell (its route guard has already loaded them). */
+export function useMe(): Me {
+  const { data } = useSuspenseQuery(meQuery)
+  if (!data) throw new Error('useMe outside the signed-in shell')
+  return data
+}
 
 export function PremisesProvider({ me, children }: { me: Me; children: ReactNode }) {
   const staff = access(me)
