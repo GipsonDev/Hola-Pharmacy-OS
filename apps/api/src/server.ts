@@ -25,8 +25,9 @@ const { client } = createDb(required('API_DATABASE_URL'), { max: 10 })
 const trustProxy = Number(process.env.TRUST_PROXY ?? 0)
 if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROXY must be the number of reverse proxies in front of the API (0 if none)')
 
-// Credential evidence: a local folder for development. Production uses object storage (S3-compatible,
-// Phase 6 deployment), so a production start without it configured is refused.
+// Credential evidence: a folder. Development defaults to var/documents. Production must name it
+// explicitly (a persistent, backed-up volume) until the S3-compatible store exists (Phase 6, backlog);
+// a production start without DOCUMENTS_DIR is refused.
 const documentsDir = process.env.DOCUMENTS_DIR || (production ? null : fileURLToPath(new URL('../../../var/documents', import.meta.url)))
 if (!documentsDir) throw new Error('DOCUMENTS_DIR is not set: production evidence storage must be configured explicitly (see .env.example)')
 

@@ -76,6 +76,15 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   credential_expired: { en: 'This credential has expired', sw: 'Cheti hiki kimeisha muda wake' },
   credential_not_pending: { en: 'Only a credential pending verification can be verified', sw: 'Ni cheti kinachosubiri uthibitisho pekee kinachoweza kuthibitishwa' },
   credential_suspended: { en: 'A suspended credential cannot be changed; record a new one', sw: 'Cheti kilichosimamishwa hakiwezi kubadilishwa; sajili kipya' },
+  credential_verified_holder_only: {
+    en: 'Only the holder can change a verified credential; to stop it counting, suspend it',
+    sw: 'Ni mmiliki wa cheti pekee anayeweza kubadilisha cheti kilichothibitishwa; kukizuia, kisimamishe',
+  },
+  credential_changed: {
+    en: 'This credential changed since you checked it; review it again before verifying',
+    sw: 'Cheti hiki kimebadilika tangu ulipokikagua; kikague tena kabla ya kuthibitisha',
+  },
+  upload_quota: { en: 'Too many uploads today; try again tomorrow', sw: 'Umepakia mara nyingi mno leo; jaribu tena kesho' },
   cannot_verify_own: { en: 'You cannot verify your own credential', sw: 'Huwezi kuthibitisha cheti chako mwenyewe' },
   unsupported_document_type: { en: 'Upload a PDF, JPEG or PNG file', sw: 'Pakia faili la PDF, JPEG au PNG' },
   document_too_large: { en: 'The file is larger than 10 MB', sw: 'Faili ni kubwa kuliko MB 10' },

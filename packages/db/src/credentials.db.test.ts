@@ -111,6 +111,9 @@ describe('credentials (AC-04)', () => {
     expect(await row(id)).toEqual({ status: 'Suspended', verified_by: ids.verifier_a, has_time: true })
     await expect(asA((tx) => tx`update professional_credentials set status = 'Pending verification' where id = ${id}`)).rejects.toThrow(/suspended credential/)
     await expect(asA((tx) => tx`update professional_credentials set status = 'Verified' where id = ${id}`)).rejects.toThrow(/suspended credential/)
+    // 0013: not even its details.
+    await expect(asA((tx) => tx`update professional_credentials set expiry = '2035-12-31' where id = ${id}`)).rejects.toThrow(/suspended credential/)
+    await expect(asA((tx) => tx`update professional_credentials set evidence_document_id = null where id = ${id}`)).rejects.toThrow(/suspended credential/)
   })
 
   it('holder, premises, verifier and evidence must belong to the organization; one document is evidence once', async () => {

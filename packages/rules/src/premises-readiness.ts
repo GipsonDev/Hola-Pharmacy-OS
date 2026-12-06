@@ -1,5 +1,7 @@
 import type { Premises, ProfessionalCredential } from '@hola/domain'
-import { isOnOrBefore, parseDay } from './dates.ts'
+import { isCalendarDay } from './dates.ts'
+import { businessDay } from './sync-actor.ts'
+import { credentialIsValid } from './credentials.ts'
 
 /**
  * Premises activation gate (spec §4.3, AC-03, AC-04).
@@ -21,9 +23,10 @@ export function premisesActivationChecklist(
   credentials: ReadonlyArray<ProfessionalCredential>,
   at: Date,
 ): ReadinessItem[] {
-  const licenceExpired =
-    premises.licenceExpiry !== null &&
-    (parseDay(premises.licenceExpiry) === null || isOnOrBefore(premises.licenceExpiry, at))
+  // Expiry is compared with the Dar es Salaam business day, as everywhere else: a licence or
+  // credential stops counting at the start of its expiry day there (not at UTC midnight).
+  const today = businessDay(at)
+  const licenceExpired = premises.licenceExpiry !== null && !(isCalendarDay(premises.licenceExpiry) && premises.licenceExpiry > today)
   return [
     {
       key: 'licence',
@@ -40,13 +43,7 @@ export function premisesActivationChecklist(
     {
       key: 'credential',
       label: 'Verified credential',
-      ready: credentials.some(
-        (c) =>
-          c.premisesId === premises.id &&
-          c.status === 'Verified' &&
-          parseDay(c.expiry) !== null &&
-          !isOnOrBefore(c.expiry, at),
-      ),
+      ready: credentials.some((c) => c.premisesId === premises.id && credentialIsValid(c, today)),
       missing: 'a verified, unexpired professional credential assigned to this premises',
     },
     {

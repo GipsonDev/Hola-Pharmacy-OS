@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AppRole } from '@hola/domain'
 import {
   canApproveRestrictedDispensing,
+  canEditCredential,
   canRecordCredential,
   canSeeCredential,
   canSuspendCredential,
@@ -53,6 +54,11 @@ describe('canApproveRestrictedDispensing (AC-04)', () => {
     expect(canApproveRestrictedDispensing(staff('o', ['Owner', null]), [cred('o')], 'p1', TODAY)).toBe(false)
     expect(canApproveRestrictedDispensing(staff('g', ['General Manager', 'p1']), [cred('g')], 'p1', TODAY)).toBe(false)
   })
+  it('an Owner who is also the PIC there with a valid Pharmacist credential may approve, and still never verifies their own', () => {
+    const ownerPharmacist = staff('op', ['Owner', null], ['Superintendent / PIC', 'p1'])
+    expect(canApproveRestrictedDispensing(ownerPharmacist, [cred('op')], 'p1', TODAY)).toBe(true)
+    expect(canVerifyCredential(ownerPharmacist, [cred('op')], { holderUserId: 'op', organizationHasVerifier: false }, TODAY)).toBe(false)
+  })
   it('AC-04: an expired, pending or suspended credential blocks approval', () => {
     for (const over of [{ expiry: TODAY }, { status: 'Pending verification' as const }, { status: 'Suspended' as const }])
       expect(canApproveRestrictedDispensing(pic, [cred('pic', over)], 'p1', TODAY)).toBe(false)
@@ -92,14 +98,28 @@ describe('canVerifyCredential (decided 6 Dec 2026)', () => {
 
 describe('seeing and suspending credentials', () => {
   const c = cred('holder', { premisesId: 'p1' })
-  it('the holder, an Owner, a GM of the premises and a Superintendent / PIC see it; others do not', () => {
-    expect(canSeeCredential(staff('holder', ['Cashier', 'p1']), c)).toBe(true)
-    expect(canSeeCredential(staff('o', ['Owner', null]), c)).toBe(true)
-    expect(canSeeCredential(staff('g', ['General Manager', 'p1']), c)).toBe(true)
-    expect(canSeeCredential(staff('g2', ['General Manager', 'p2']), c)).toBe(false)
-    expect(canSeeCredential(staff('pic', ['Superintendent / PIC', 'p2']), c)).toBe(true)
-    expect(canSeeCredential(staff('c', ['Cashier', 'p1']), c)).toBe(false)
-    expect(canSeeCredential(staff('a', ['System Administrator', null]), c)).toBe(false)
+  it('the holder, an Owner, a GM or PIC of the premises and any verifier see it; others do not', () => {
+    const sees = (s: StaffAccess, mine: CredentialFacts[] = []) => canSeeCredential(s, mine, c, TODAY)
+    expect(sees(staff('holder', ['Cashier', 'p1']))).toBe(true)
+    expect(sees(staff('o', ['Owner', null]))).toBe(true)
+    expect(sees(staff('g', ['General Manager', 'p1']))).toBe(true)
+    expect(sees(staff('g2', ['General Manager', 'p2']))).toBe(false)
+    expect(sees(staff('pic', ['Superintendent / PIC', 'p1']))).toBe(true)
+    // A PIC elsewhere only as a verifier.
+    expect(sees(staff('pic', ['Superintendent / PIC', 'p2']))).toBe(false)
+    expect(sees(staff('pic', ['Superintendent / PIC', 'p2']), [cred('pic', { premisesId: 'p2' })])).toBe(true)
+    expect(sees(staff('c', ['Cashier', 'p1']))).toBe(false)
+    expect(sees(staff('a', ['System Administrator', null]))).toBe(false)
+  })
+  it('a Verified credential is edited only by its holder; an Owner or GM may edit it only while Pending', () => {
+    const verified = cred('holder', { premisesId: 'p1' })
+    const pending = cred('holder', { premisesId: 'p1', status: 'Pending verification' })
+    expect(canEditCredential(staff('holder', ['Cashier', 'p1']), verified)).toBe(true)
+    for (const s of [staff('o', ['Owner', null]), staff('g', ['General Manager', 'p1'])]) {
+      expect(canEditCredential(s, verified)).toBe(false)
+      expect(canEditCredential(s, pending)).toBe(true)
+    }
+    expect(canEditCredential(staff('g2', ['General Manager', 'p2']), pending)).toBe(false)
   })
   it('the holder, an Owner or a GM of the premises records a credential', () => {
     expect(canRecordCredential(staff('holder', ['Cashier', 'p1']), c)).toBe(true)

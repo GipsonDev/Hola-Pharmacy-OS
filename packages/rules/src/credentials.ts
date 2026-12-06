@@ -1,5 +1,5 @@
 import type { CredentialDesignation, ProfessionalCredential } from '@hola/domain'
-import { parseDay } from './dates.ts'
+import { isCalendarDay } from './dates.ts'
 import { rolesAtPremises, type StaffAccess } from './identity.ts'
 
 /**
@@ -14,10 +14,7 @@ const has = (s: StaffAccess, role: string) => s.assignments.some((a) => a.role =
 
 /** Verified and not expired. A credential stops being valid at the start of its expiry day. */
 export function credentialIsValid(c: Pick<CredentialFacts, 'status' | 'expiry'>, today: string): boolean {
-  if (c.status !== 'Verified' || parseDay(c.expiry) === null) return false
-  // parseDay accepts rolled-over dates (2026-02-30); require the day to round-trip.
-  if (new Date(`${c.expiry}T00:00:00Z`).toISOString().slice(0, 10) !== c.expiry) return false
-  return c.expiry > today
+  return c.status === 'Verified' && isCalendarDay(c.expiry) && c.expiry > today
 }
 
 const validPharmacist = (userId: string, credentials: ReadonlyArray<CredentialFacts>, today: string, premisesId?: string) =>
@@ -66,17 +63,33 @@ export function canSuspendCredential(actor: StaffAccess, actorCredentials: Reado
 const gmAt = (s: StaffAccess, premisesId: string) => s.assignments.some((a) => a.role === 'General Manager' && a.premisesId === premisesId)
 
 /**
- * Seeing a credential and its evidence: the holder, an Owner, a General Manager of its premises, and any
- * Superintendent / PIC (who verifies). Not a System Administrator.
+ * Seeing a credential and its evidence (ID and registration scans): the holder, an Owner, a General
+ * Manager or Superintendent / PIC of its premises, and any verifier (who needs the whole organization's).
+ * Not a System Administrator, nor a PIC elsewhere who cannot verify (security review of PR B).
  */
-export function canSeeCredential(actor: StaffAccess, c: Pick<CredentialFacts, 'userId' | 'premisesId'>): boolean {
-  return actor.userId === c.userId || has(actor, 'Owner') || has(actor, 'Superintendent / PIC') || gmAt(actor, c.premisesId)
+export function canSeeCredential(
+  actor: StaffAccess,
+  actorCredentials: ReadonlyArray<CredentialFacts>,
+  c: Pick<CredentialFacts, 'userId' | 'premisesId'>,
+  today: string,
+): boolean {
+  if (actor.userId === c.userId || has(actor, 'Owner') || gmAt(actor, c.premisesId)) return true
+  if (actor.assignments.some((a) => a.role === 'Superintendent / PIC' && a.premisesId === c.premisesId)) return true
+  return isCredentialVerifier(actor, actorCredentials, today)
+}
+
+/** Recording a credential: the holder for themselves, an Owner, or a General Manager of its premises. */
+export function canRecordCredential(actor: StaffAccess, c: Pick<CredentialFacts, 'userId' | 'premisesId'>): boolean {
+  return actor.userId === c.userId || has(actor, 'Owner') || gmAt(actor, c.premisesId)
 }
 
 /**
- * Recording a credential, or editing its details (which sends it back to verification): the holder for
- * themselves, an Owner, or a General Manager of its premises.
+ * Editing a credential's details (which sends a Verified one back to verification). A Verified credential
+ * only by its holder (e.g. a renewal): an Owner or GM editing it would remove someone's professional
+ * authority without a suspension, and could leave the Owner verifying again (compliance review of PR B).
+ * They may suspend it instead, which is audited as such. Pending ones: whoever may record them.
  */
-export function canRecordCredential(actor: StaffAccess, c: Pick<CredentialFacts, 'userId' | 'premisesId'>): boolean {
-  return actor.userId === c.userId || has(actor, 'Owner') || gmAt(actor, c.premisesId)
+export function canEditCredential(actor: StaffAccess, c: Pick<CredentialFacts, 'userId' | 'premisesId' | 'status'>): boolean {
+  if (actor.userId === c.userId) return true
+  return c.status !== 'Verified' && canRecordCredential(actor, c)
 }

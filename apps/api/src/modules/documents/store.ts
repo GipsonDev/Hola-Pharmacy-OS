@@ -21,7 +21,7 @@ function checkKey(key: string) {
   if (!KEY.test(key)) throw new Error('Invalid document key')
 }
 
-/** Files under `dir` (DOCUMENTS_DIR). Not for production: use object storage there. */
+/** Files under `dir` (DOCUMENTS_DIR). In production only on a persistent, backed-up volume, until the S3 store exists. */
 export function localDocumentStore(dir: string): DocumentStore {
   const root = resolve(dir)
   const pathOf = (key: string) => {

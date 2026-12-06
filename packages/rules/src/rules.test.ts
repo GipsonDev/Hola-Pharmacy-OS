@@ -60,6 +60,18 @@ describe('premises activation gate (AC-03, AC-04)', () => {
       expect(premisesActivationIssues(ready, creds, AT).join()).toMatch(/credential/)
     }
   })
+  it('a credential or licence stops counting at the start of its expiry day in Dar es Salaam (UTC+3), not at UTC midnight', () => {
+    const evening = new Date('2026-11-29T20:59:00Z') // 23:59 on 29 Nov in Dar es Salaam
+    const night = new Date('2026-11-29T22:00:00Z') // 01:00 on 30 Nov in Dar es Salaam, still 29 Nov in UTC
+    expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2026-11-30' }], evening)).toEqual([])
+    expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2026-11-30' }], night).join()).toMatch(/credential/)
+    expect(premisesActivationIssues({ ...ready, licenceExpiry: '2026-11-30' }, [credential], evening)).toEqual([])
+    expect(premisesActivationIssues({ ...ready, licenceExpiry: '2026-11-30' }, [credential], night).join()).toMatch(/licence/)
+  })
+  it('impossible expiry dates never count', () => {
+    expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2027-02-30' }], AT).join()).toMatch(/credential/)
+    expect(premisesActivationIssues({ ...ready, licenceExpiry: '2027-02-30' }, [credential], AT).join()).toMatch(/licence/)
+  })
   it('blocks when no premises is selected', () => {
     expect(premisesActivationIssues(undefined, [credential], AT)).toHaveLength(1)
   })

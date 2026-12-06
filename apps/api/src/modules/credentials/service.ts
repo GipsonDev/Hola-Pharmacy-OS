@@ -10,6 +10,7 @@ import { withTenant, type Sql, type TransactionSql } from '@hola/db'
 import type { AppRole, CredentialDesignation, CredentialStatus } from '@hola/domain'
 import {
   canApproveRestrictedDispensing,
+  canEditCredential,
   canRecordCredential,
   canSeeCredential,
   canSuspendCredential,
@@ -124,8 +125,9 @@ async function visibleCredential(t: TransactionSql, c: Caller, id: string, lock 
   const [r] = lock
     ? await t`select ${COLUMNS(t)} from professional_credentials where id = ${id} for update`
     : await t`select ${COLUMNS(t)} from professional_credentials where id = ${id}`
-  const cred = r ? view(r, await today(t)) : null
-  if (!cred || !canSeeCredential(c.access, cred)) throw new CredentialError(404, 'credential_not_found')
+  const day = await today(t)
+  const cred = r ? view(r, day) : null
+  if (!cred || !canSeeCredential(c.access, await factsOf(t, c.userId), cred, day)) throw new CredentialError(404, 'credential_not_found')
   return cred
 }
 
@@ -158,7 +160,8 @@ export async function listCredentials(deps: CredentialsDeps, c: Caller, filter: 
       where (${filter.userId ?? null}::uuid is null or user_id = ${filter.userId ?? null}::uuid)
         and (${filter.premisesId ?? null}::uuid is null or premises_id = ${filter.premisesId ?? null}::uuid)
       order by created_at, id`
-    return rows.map((r) => view(r, day)).filter((cred) => canSeeCredential(c.access, cred))
+    const mine = await factsOf(t, c.userId)
+    return rows.map((r) => view(r, day)).filter((cred) => canSeeCredential(c.access, mine, cred, day))
   })
 }
 
@@ -210,8 +213,8 @@ export type CredentialChange = {
 export async function updateCredential(deps: CredentialsDeps, c: Caller, id: string, input: CredentialChange): Promise<CredentialView> {
   return locked(deps.sql, c, async (t) => {
     const before = await visibleCredential(t, c, id, true)
-    if (!canRecordCredential(c.access, before)) throw new CredentialError(403, 'not_permitted')
     if (before.status === 'Suspended') throw new CredentialError(409, 'credential_suspended')
+    if (!canEditCredential(c.access, before)) throw new CredentialError(403, before.status === 'Verified' ? 'credential_verified_holder_only' : 'not_permitted')
     if (input.expiry !== undefined && input.expiry <= (await today(t))) throw new CredentialError(400, 'credential_expired')
     if (input.evidenceDocumentId !== undefined && input.evidenceDocumentId !== before.evidenceDocumentId) await attachable(t, c, input.evidenceDocumentId, id)
     const [r] = await t`
@@ -230,7 +233,15 @@ export async function updateCredential(deps: CredentialsDeps, c: Caller, id: str
   })
 }
 
-export async function verifyCredential(deps: CredentialsDeps, c: Caller, id: string): Promise<CredentialView> {
+/** What the verifier saw: verification applies only if the credential still matches it exactly. */
+export type SeenCredential = Pick<CredentialView, 'designation' | 'registrationNumber' | 'issuingAuthority' | 'expiry'> & { evidenceDocumentId: string }
+
+/**
+ * Verifies a credential as the verifier saw it. The holder may edit a Pending credential at any time, so
+ * the verifier sends the details and evidence they checked, and a credential that changed since is
+ * refused (security review of PR B): a verifier's name is never put on details they did not see.
+ */
+export async function verifyCredential(deps: CredentialsDeps, c: Caller, id: string, seen: SeenCredential): Promise<CredentialView> {
   return locked(deps.sql, c, async (t) => {
     const before = await visibleCredential(t, c, id, true)
     if (before.userId === c.userId) throw new CredentialError(403, 'cannot_verify_own')
@@ -240,6 +251,13 @@ export async function verifyCredential(deps: CredentialsDeps, c: Caller, id: str
     if (before.status === 'Suspended') throw new CredentialError(409, 'credential_suspended')
     if (before.status !== 'Pending verification') throw new CredentialError(409, 'credential_not_pending')
     if (!before.evidenceDocumentId) throw new CredentialError(400, 'evidence_required')
+    const unchanged =
+      before.designation === seen.designation &&
+      before.registrationNumber === seen.registrationNumber &&
+      before.issuingAuthority === seen.issuingAuthority &&
+      before.expiry === seen.expiry &&
+      before.evidenceDocumentId === seen.evidenceDocumentId
+    if (!unchanged) throw new CredentialError(409, 'credential_changed')
     if (before.expiry <= day) throw new CredentialError(400, 'credential_expired')
     const [r] = await t`update professional_credentials set status = 'Verified', verified_by = ${c.userId} where id = ${id} returning ${COLUMNS(t)}`
     const after = view(r!, day)

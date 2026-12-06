@@ -23,6 +23,8 @@ export type DocumentsDeps = { sql: Sql; store: DocumentStore }
 export type DocumentContentType = 'application/pdf' | 'image/jpeg' | 'image/png'
 export const DOCUMENT_CONTENT_TYPES: ReadonlyArray<DocumentContentType> = ['application/pdf', 'image/jpeg', 'image/png']
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+/** Uploads per person per business day. */
+export const MAX_UPLOADS_PER_DAY = 50
 
 export type DocumentView = { id: string; contentType: DocumentContentType; sizeBytes: number; sha256: string; uploadedAt: string }
 
@@ -48,6 +50,12 @@ export async function uploadEvidence(deps: DocumentsDeps, c: Caller, declaredTyp
   if (bytes.length === 0) throw new DocumentError(400, 'invalid_body')
   if (bytes.length > MAX_DOCUMENT_BYTES) throw new DocumentError(413, 'document_too_large')
   if (sniffContentType(bytes) !== declaredType) throw new DocumentError(415, 'document_type_mismatch')
+
+  // A daily quota per person, on top of the per-address rate limit: uploads are stored until cleaned up.
+  const [{ n }] = (await withTenant(deps.sql, c.organizationId, (t) => t`
+    select count(*)::int as n from documents
+    where uploaded_by = ${c.userId} and (uploaded_at at time zone 'Africa/Dar_es_Salaam')::date = app_business_day()`)) as unknown as [{ n: number }]
+  if (n >= MAX_UPLOADS_PER_DAY) throw new DocumentError(429, 'upload_quota')
 
   const id = randomUUID()
   const key = `${c.organizationId}/${id}`

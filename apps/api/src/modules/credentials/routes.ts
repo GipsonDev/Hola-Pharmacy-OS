@@ -44,7 +44,17 @@ const credentialChange = z
     evidenceDocumentId: uuid.optional(),
   })
   .strict()
-const suspension = z.object({ reason: z.string().trim().min(3).max(200) }).strict()
+// Verifying names exactly what the verifier checked; a credential changed since is refused.
+const seenCredential = z
+  .object({
+    designation: z.enum(CREDENTIAL_DESIGNATIONS),
+    registrationNumber,
+    issuingAuthority,
+    expiry: dayString,
+    evidenceDocumentId: uuid,
+  })
+  .strict()
+const suspension =z.object({ reason: z.string().trim().min(3).max(200) }).strict()
 const listQuery = z.object({ userId: uuid.optional(), premisesId: uuid.optional() }).strict()
 const authorityQuery = z.object({ premisesId: uuid }).strict()
 
@@ -81,7 +91,7 @@ export function credentialsRoutes(deps: CredentialsRouteDeps): FastifyPluginAsyn
     app.get('/:id', handle(null, (c, _b, id) => credentials.getCredential(deps, c, id)))
     app.post('/', handle(newCredential, (c, b) => credentials.recordCredential(deps, c, b), { status: 201 }))
     app.patch('/:id', handle(credentialChange, (c, b, id) => credentials.updateCredential(deps, c, id, b)))
-    app.post('/:id/verify', handle(null, (c, _b, id) => credentials.verifyCredential(deps, c, id)))
+    app.post('/:id/verify', handle(seenCredential, (c, b, id) => credentials.verifyCredential(deps, c, id, b)))
     app.post('/:id/suspend', handle(suspension, (c, b, id) => credentials.suspendCredential(deps, c, id, b.reason)))
 
     app.get('/:id/evidence', async (req, reply) => {
@@ -104,11 +114,16 @@ export function credentialsRoutes(deps: CredentialsRouteDeps): FastifyPluginAsyn
 
     // Evidence upload: the raw file is the body (PDF, JPEG or PNG; at most 10 MB).
     app.register(async (scope) => {
-      // Check origin and session BEFORE the body is read, so an anonymous client cannot make the API
-      // buffer 10 MB (the scope's preHandler hooks run them again, after parsing).
-      scope.addHook('onRequest', deps.identity.originGuard)
-      scope.addHook('onRequest', deps.identity.authenticate)
-      await scope.register(rateLimit, { global: false })
+      // In order, BEFORE the body is read: the rate limit (an onRequest hook), then origin and session
+      // (database lookups) in preParsing, which runs after every onRequest hook and before the body is
+      // parsed. So an anonymous client can neither make the API buffer 10 MB nor flood session lookups.
+      // (The scope's preHandler hooks run origin and session again, after parsing.)
+      await scope.register(rateLimit, { global: true, max: 30, timeWindow: '1 minute' })
+      scope.addHook('preParsing', async (req, reply, payload) => {
+        await deps.identity.originGuard.call(scope, req, reply)
+        if (!reply.sent) await deps.identity.authenticate.call(scope, req, reply)
+        return payload
+      })
       scope.removeAllContentTypeParsers()
       scope.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_DOCUMENT_BYTES }, (_req, body, done) => done(null, body))
       scope.setErrorHandler((error, req, reply) => {
@@ -117,7 +132,7 @@ export function credentialsRoutes(deps: CredentialsRouteDeps): FastifyPluginAsyn
         if (e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || e.code === 'FST_ERR_CTP_EMPTY_TYPE') return fail(req, reply, new DocumentError(415, 'unsupported_document_type'))
         throw error
       })
-      scope.post('/evidence', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+      scope.post('/evidence', async (req, reply) => {
         const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
         const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
         try {

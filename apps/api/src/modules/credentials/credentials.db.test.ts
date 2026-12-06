@@ -125,6 +125,13 @@ const record = (who: string, holder: string, premises: string, extra: object = {
 const authority = async (who: string, premises: string) =>
   (await call('GET', `${C}/authority?premisesId=${ids[`prem_${premises}`]}`, { jar: jars[who]! })).json() as { restrictedDispensing: boolean; verifiesCredentials: boolean }
 
+/** What a verifier saw: the credential's details and evidence as they are now. */
+async function seen(id: string) {
+  const c = (await call('GET', `${C}/${id}`, { jar: jars.owner_a! })).json() as Record<string, unknown>
+  return { designation: c.designation, registrationNumber: c.registrationNumber, issuingAuthority: c.issuingAuthority, expiry: c.expiry, evidenceDocumentId: c.evidenceDocumentId ?? randomUUID() }
+}
+const verify = async (who: string, id: string) => call('POST', `${C}/${id}/verify`, { jar: jars[who]!, body: await seen(id) })
+
 const creds: Record<string, string> = {}
 
 describe('evidence upload', () => {
@@ -167,12 +174,12 @@ describe('recording and verifying (AC-04)', () => {
   })
 
   it('nobody verifies their own; a GM or Cashier never verifies', async () => {
-    expect((await call('POST', `${C}/${creds.pic_a1}/verify`, { jar: jars.pic_a1! })).json()).toMatchObject({ error: { code: 'cannot_verify_own' } })
-    expect((await call('POST', `${C}/${creds.pic_a1}/verify`, { jar: jars.gm_a1! })).statusCode).toBe(403)
+    expect((await verify('pic_a1', creds.pic_a1!)).json()).toMatchObject({ error: { code: 'cannot_verify_own' } })
+    expect((await verify('gm_a1', creds.pic_a1!)).statusCode).toBe(403)
   })
 
   it('the Owner verifies the first credential; the PIC can then approve restricted dispensing at their premises only', async () => {
-    const res = await call('POST', `${C}/${creds.pic_a1}/verify`, { jar: jars.owner_a! })
+    const res = await verify('owner_a', creds.pic_a1!)
     expect(res.statusCode).toBe(200)
     expect(res.json()).toMatchObject({ status: 'Verified', valid: true, verifiedBy: ids.user_owner_a })
     expect(await authority('pic_a1', 'a1')).toMatchObject({ restrictedDispensing: true, verifiesCredentials: true })
@@ -182,27 +189,27 @@ describe('recording and verifying (AC-04)', () => {
   it('once there is a verifier, the Owner no longer verifies; the PIC does', async () => {
     const r = await record('owner_a', 'pic_a2', 'a2', { evidenceDocumentId: await evidence('owner_a') })
     creds.pic_a2 = (r.json() as Cred).id
-    expect((await call('POST', `${C}/${creds.pic_a2}/verify`, { jar: jars.owner_a! })).statusCode).toBe(403)
-    expect((await call('POST', `${C}/${creds.pic_a2}/verify`, { jar: jars.pic_a1! })).json()).toMatchObject({ status: 'Verified', verifiedBy: ids.user_pic_a1 })
+    expect((await verify('owner_a', creds.pic_a2!)).statusCode).toBe(403)
+    expect((await verify('pic_a1', creds.pic_a2!)).json()).toMatchObject({ status: 'Verified', verifiedBy: ids.user_pic_a1 })
     expect(await authority('pic_a2', 'a2')).toMatchObject({ restrictedDispensing: true })
   })
 
   it('a credential without evidence cannot be verified', async () => {
     const r = await record('gm_a1', 'cash_a1', 'a1', { registrationNumber: 'DEMO-NOEVIDENCE' })
-    expect((await call('POST', `${C}/${(r.json() as Cred).id}/verify`, { jar: jars.pic_a1! })).json()).toMatchObject({ error: { code: 'evidence_required' } })
+    expect((await verify('pic_a1', (r.json() as Cred).id!)).json()).toMatchObject({ error: { code: 'evidence_required' } })
   })
 
   it('AC-04: a Cashier with a verified Pharmacist credential still cannot approve restricted dispensing', async () => {
     const r = await record('gm_a1', 'cash_a1', 'a1', { evidenceDocumentId: await evidence('gm_a1') })
     creds.cash_a1 = (r.json() as Cred).id
-    expect((await call('POST', `${C}/${creds.cash_a1}/verify`, { jar: jars.pic_a1! })).statusCode).toBe(200)
+    expect((await verify('pic_a1', creds.cash_a1!)).statusCode).toBe(200)
     expect(await authority('cash_a1', 'a1')).toMatchObject({ restrictedDispensing: false, verifiesCredentials: false })
   })
 
   it('AC-04: an expired credential blocks dispensing approval and verifying', async () => {
     expect(await authority('pic_old', 'a1')).toMatchObject({ restrictedDispensing: false, verifiesCredentials: false })
     const r = await record('owner_a', 'gm_a1', 'a1', { evidenceDocumentId: await evidence('owner_a') })
-    expect((await call('POST', `${C}/${(r.json() as Cred).id}/verify`, { jar: jars.pic_old! })).statusCode).toBe(403)
+    expect((await verify('pic_old', (r.json() as Cred).id!)).statusCode).toBe(403)
   })
 
   it('a credential cannot be recorded already expired, at another organization\'s premises, or with someone else\'s upload', async () => {
@@ -218,7 +225,28 @@ describe('changes, suspension and reading evidence', () => {
     const res = await call('PATCH', `${C}/${creds.pic_a2}`, { jar: jars.pic_a2!, body: { expiry: '2031-06-30' } })
     expect(res.json()).toMatchObject({ status: 'Pending verification', valid: false, verifiedBy: null })
     expect(await authority('pic_a2', 'a2')).toMatchObject({ restrictedDispensing: false })
-    expect((await call('POST', `${C}/${creds.pic_a2}/verify`, { jar: jars.pic_a1! })).statusCode).toBe(200)
+    expect((await verify('pic_a1', creds.pic_a2!)).statusCode).toBe(200)
+  })
+
+  it('a credential changed after the verifier looked at it is not verified', async () => {
+    const r = await record('pic_old', 'pic_old', 'a1', { registrationNumber: 'DEMO-RENEWED', evidenceDocumentId: await evidence('pic_old') })
+    const id = (r.json() as Cred).id
+    const looked = await seen(id)
+    // The holder changes the expiry, then swaps the evidence, after the verifier's check.
+    expect((await call('PATCH', `${C}/${id}`, { jar: jars.pic_old!, body: { expiry: '2035-12-31' } })).statusCode).toBe(200)
+    expect((await call('POST', `${C}/${id}/verify`, { jar: jars.pic_a1!, body: looked })).json()).toMatchObject({ error: { code: 'credential_changed' } })
+    const looked2 = await seen(id)
+    expect((await call('PATCH', `${C}/${id}`, { jar: jars.pic_old!, body: { evidenceDocumentId: await evidence('pic_old') } })).statusCode).toBe(200)
+    expect((await call('POST', `${C}/${id}/verify`, { jar: jars.pic_a1!, body: looked2 })).json()).toMatchObject({ error: { code: 'credential_changed' } })
+    expect((await verify('pic_a1', id)).json()).toMatchObject({ status: 'Verified', expiry: '2035-12-31' })
+  })
+
+  it('an Owner or GM cannot edit someone else\'s verified credential (they suspend instead)', async () => {
+    for (const who of ['owner_a', 'gm_a1'])
+      expect((await call('PATCH', `${C}/${creds.pic_a1}`, { jar: jars[who]!, body: { expiry: '2031-01-01' } })).json()).toMatchObject({
+        error: { code: 'credential_verified_holder_only' },
+      })
+    expect(await authority('pic_a1', 'a1')).toMatchObject({ restrictedDispensing: true })
   })
 
   it('a document is the evidence of one credential only', async () => {
@@ -235,7 +263,7 @@ describe('changes, suspension and reading evidence', () => {
     expect((await call('POST', `${C}/${creds.cash_a1}/suspend`, { jar: jars.gm_a1!, body: reason })).statusCode).toBe(403)
     expect((await call('POST', `${C}/${creds.cash_a1}/suspend`, { jar: jars.owner_a!, body: reason })).json()).toMatchObject({ status: 'Suspended', valid: false })
     expect((await call('PATCH', `${C}/${creds.cash_a1}`, { jar: jars.gm_a1!, body: { expiry: '2031-01-01' } })).json()).toMatchObject({ error: { code: 'credential_suspended' } })
-    expect((await call('POST', `${C}/${creds.cash_a1}/verify`, { jar: jars.pic_a1! })).json()).toMatchObject({ error: { code: 'credential_suspended' } })
+    expect((await verify('pic_a1', creds.cash_a1!)).json()).toMatchObject({ error: { code: 'credential_suspended' } })
   })
 
   it('evidence is served to the holder, Owner, GM of the premises and PIC, never sniffed or cached; not to others', async () => {
@@ -249,6 +277,12 @@ describe('changes, suspension and reading evidence', () => {
     }
     for (const who of ['cash_a1', 'admin_a', 'owner_b'])
       expect((await call('GET', `${C}/${creds.pic_a1}/evidence`, { jar: jars[who]! })).statusCode).toBe(404)
+  })
+
+  it('AC-04: suspending a PIC\'s Pharmacist credential removes their dispensing and verifying authority at once', async () => {
+    expect(await authority('pic_a2', 'a2')).toMatchObject({ restrictedDispensing: true, verifiesCredentials: true })
+    expect((await call('POST', `${C}/${creds.pic_a2}/suspend`, { jar: jars.pic_a1!, body: { reason: 'Council notice (demo)' } })).statusCode).toBe(200)
+    expect(await authority('pic_a2', 'a2')).toMatchObject({ restrictedDispensing: false, verifiesCredentials: false })
   })
 
   it('a Cashier lists only their own credentials; another organization sees none', async () => {
