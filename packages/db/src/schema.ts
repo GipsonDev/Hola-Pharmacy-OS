@@ -217,3 +217,36 @@ export const terminalEnrolmentCodes = pgTable('terminal_enrolment_codes', {
   createdBy: uuid('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+// 0001, 0008, 0017: the audit log, append-only, one hash chain per organization (spec §14.3)
+export const auditEvents = pgTable('audit_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  chainPosition: bigint('chain_position', { mode: 'number' }).notNull(),
+  actorUserId: uuid('actor_user_id'),
+  actorRole: text('actor_role'),
+  premisesId: uuid('premises_id'),
+  terminalId: text('terminal_id'),
+  action: text('action').notNull(),
+  entityType: text('entity_type').notNull(),
+  entityId: text('entity_id').notNull(),
+  reason: text('reason'),
+  correlationId: text('correlation_id'),
+  beforeHash: text('before_hash'),
+  afterHash: text('after_hash'),
+  previousHash: text('previous_hash'),
+  recordHash: text('record_hash').notNull(),
+  // 0017: the HMAC key's fingerprint, or 'sha256' for records written before keying
+  hashKeyId: text('hash_key_id').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0017: chain heads recorded at a moment
+export const auditCheckpoints = pgTable('audit_checkpoints', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  chainPosition: bigint('chain_position', { mode: 'number' }).notNull(),
+  recordHash: text('record_hash').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  recordedBy: uuid('recorded_by'),
+})

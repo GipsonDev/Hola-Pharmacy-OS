@@ -280,6 +280,6 @@ describe('Compliance Register', () => {
     const actions = (await owner`select action from audit_events where organization_id = ${ids.org_a!}`).map((r) => r.action as string)
     for (const a of ['premises.licence_evidence_attached', 'premises.licence_verified', 'premises.pic_named', 'premises.selling_enabled', 'premises.licence_suspended', 'premises.licence_evidence_viewed', 'compliance_obligation.added', 'compliance_obligation.completed'])
       expect(actions).toContain(a)
-    expect(await withTenant(api, ids.org_a!, (t) => verifyAuditChain(t, ids.org_a!))).toEqual({ ok: true, length: actions.length })
+    expect(await withTenant(api, ids.org_a!, (t) => verifyAuditChain(t, ids.org_a!))).toMatchObject({ ok: true, length: actions.length })
   })
 })

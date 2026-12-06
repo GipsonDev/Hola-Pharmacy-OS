@@ -296,6 +296,6 @@ describe('changes, suspension and reading evidence', () => {
     const actions = (await owner`select action from audit_events where organization_id = ${ids.org_a!}`).map((r) => r.action as string)
     for (const a of ['document.uploaded', 'credential.recorded', 'credential.verified', 'credential.updated', 'credential.suspended', 'credential.evidence_viewed'])
       expect(actions).toContain(a)
-    expect(await withTenant(api, ids.org_a!, (t) => verifyAuditChain(t, ids.org_a!))).toEqual({ ok: true, length: actions.length })
+    expect(await withTenant(api, ids.org_a!, (t) => verifyAuditChain(t, ids.org_a!))).toMatchObject({ ok: true, length: actions.length })
   })
 })

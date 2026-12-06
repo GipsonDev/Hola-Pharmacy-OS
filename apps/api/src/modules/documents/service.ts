@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { withTenant, type Sql, type TransactionSql } from '@hola/db'
 import type { AppRole } from '@hola/domain'
 import type { Caller } from '../identity/caller.ts'
-import { appendAudit } from '../audit/service.ts'
+import { actorOf, appendAudit, PROFESSIONAL_SENIORITY } from '../audit/service.ts'
 import type { DocumentStore } from './store.ts'
 
 export class DocumentError extends Error {
@@ -37,10 +37,6 @@ export function sniffContentType(bytes: Buffer): DocumentContentType | null {
   return null
 }
 
-function actingRole(c: Caller): AppRole | null {
-  for (const r of ['Owner', 'Superintendent / PIC', 'General Manager'] as const) if (c.roles.includes(r)) return r
-  return c.roles[0] ?? null
-}
 
 /**
  * Stores credential evidence uploaded by the caller. The declared type must be allowed and match the
@@ -69,8 +65,7 @@ export async function uploadEvidence(deps: DocumentsDeps, c: Caller, kind: Docum
         values (${id}, ${c.organizationId}, ${kind}, ${declaredType}, ${bytes.length}, ${sha256}, ${key}, ${c.userId})
         returning to_char(uploaded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as uploaded_at`
       await appendAudit(t, c.organizationId, {
-        actorUserId: c.userId,
-        actorRole: actingRole(c),
+        ...actorOf(c, PROFESSIONAL_SENIORITY),
         action: 'document.uploaded',
         entityType: 'document',
         entityId: id,

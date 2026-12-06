@@ -5,6 +5,7 @@ import { postgresSyncStore } from './modules/sync/repository.ts'
 import { syncCallerFromRequest } from './modules/sync/caller.ts'
 import { parseTerminalKeys } from './modules/terminals/tokens.ts'
 import { localDocumentStore } from './modules/documents/store.ts'
+import { loadAuditKeys } from './modules/audit/keys.ts'
 
 try {
   process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url))) // local development
@@ -31,8 +32,13 @@ if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROX
 const documentsDir = process.env.DOCUMENTS_DIR || (production ? null : fileURLToPath(new URL('../../../var/documents', import.meta.url)))
 if (!documentsDir) throw new Error('DOCUMENTS_DIR is not set: production evidence storage must be configured explicitly (see .env.example)')
 
+// The audit chain's HMAC key (Step 1.7): the database never holds it. Production must set it; earlier keys
+// stay in AUDIT_HMAC_PREVIOUS_KEYS (comma-separated) so the records they signed still verify.
+const auditKeys = loadAuditKeys(production)
+
 const app = buildApp({
   trustProxy,
+  ...(auditKeys ? { auditKeys } : {}),
   documents: localDocumentStore(documentsDir),
   // Terminal token keys "kid:base64url-secret,…": the first signs, all verify (rotation, ADR 0004).
   terminals: { keys: parseTerminalKeys(required('TERMINAL_JWT_KEYS')) },

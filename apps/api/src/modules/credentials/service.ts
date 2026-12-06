@@ -20,7 +20,7 @@ import {
   type CredentialFacts,
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
-import { appendAudit } from '../audit/service.ts'
+import { actorOf, appendAudit, PROFESSIONAL_SENIORITY } from '../audit/service.ts'
 import { evidenceForAttachment, readDocument, type DocumentsDeps } from '../documents/service.ts'
 
 export class CredentialError extends Error {
@@ -74,10 +74,6 @@ const view = (r: Record<string, unknown>, today: string): CredentialView => {
   return { ...c, valid: credentialIsValid(c, today) }
 }
 
-function actingRole(c: Caller): AppRole | null {
-  for (const r of ['Owner', 'Superintendent / PIC', 'General Manager'] as const) if (c.roles.includes(r)) return r
-  return c.roles[0] ?? null
-}
 
 async function today(t: TransactionSql): Promise<string> {
   const [r] = await t`select app_business_day()::text as d`
@@ -158,8 +154,7 @@ async function attachable(t: TransactionSql, c: Caller, documentId: string, exce
 function audit(t: TransactionSql, c: Caller, cred: CredentialView, action: string, extra: { before?: unknown; reason?: string } = {}) {
   const { valid: _valid, ...state } = cred
   return appendAudit(t, c.organizationId, {
-    actorUserId: c.userId,
-    actorRole: actingRole(c),
+    ...actorOf(c, PROFESSIONAL_SENIORITY),
     premisesId: cred.premisesId,
     action,
     entityType: 'professional_credential',
@@ -304,8 +299,7 @@ export async function credentialEvidence(deps: CredentialsDeps, c: Caller, id: s
     if (!cred.evidenceDocumentId) throw new CredentialError(404, 'document_not_found')
     const file = await readDocument(deps, t, cred.evidenceDocumentId)
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c, PROFESSIONAL_SENIORITY),
       premisesId: cred.premisesId,
       action: 'credential.evidence_viewed',
       entityType: 'professional_credential',

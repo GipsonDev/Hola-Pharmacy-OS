@@ -24,6 +24,8 @@ export type Caller = {
   /** The login's password was chosen by someone else and must be changed before anything else. */
   passwordChangeRequired: boolean
   sessionExpiresAt: Date
+  /** This request's id (a UUID): audit records written for it carry it as their correlation id (Step 1.7). */
+  requestId?: string
   /** Set when the request also carries a valid token of an ACTIVE terminal (ADR 0004 §2). */
   terminal?: { id: string; premisesId: string; registerCode: string; label: string }
 }
@@ -104,6 +106,7 @@ export function makeAuthenticate(deps: {
       mfa: { required: requiresMfa(roles), enabled: s.user.twoFactorEnabled === true },
       passwordChangeRequired: login.passwordChangeRequired,
       sessionExpiresAt: new Date(s.session.expiresAt),
+      requestId: req.id,
     }
     req.caller = caller
 

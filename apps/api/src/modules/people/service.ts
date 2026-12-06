@@ -22,7 +22,7 @@ import {
 import type { Caller } from '../identity/caller.ts'
 import type { Identity } from '../identity/routes.ts'
 import { checkStaffLogin, createStaffLogin, IdentityError } from '../identity/service.ts'
-import { appendAudit, lastAuditEvent } from '../audit/service.ts'
+import { actorOf, appendAudit, lastAuditEvent } from '../audit/service.ts'
 
 export class PeopleError extends Error {
   constructor(
@@ -58,10 +58,6 @@ const assignment = (r: Record<string, unknown>): Assignment => ({
 })
 const accessOf = (u: UserView): StaffAccess => ({ userId: u.id, assignments: u.assignments })
 
-function actingRole(c: Caller): AppRole | null {
-  for (const r of ['Owner', 'General Manager'] as const) if (c.roles.includes(r)) return r
-  return c.roles[0] ?? null
-}
 
 /** One transaction per change, holding the organization's people lock. */
 function locked<T>(sql: Sql, c: Caller, work: (t: TransactionSql) => Promise<T>): Promise<T> {
@@ -150,8 +146,7 @@ async function insertAssignment(
     returning id, role::text as role, premises_id, effective_from::text as effective_from, effective_to::text as effective_to`.catch(dbError)
   const created = assignment(r!)
   await appendAudit(t, c.organizationId, {
-    actorUserId: c.userId,
-    actorRole: actingRole(c),
+    ...actorOf(c),
     premisesId: created.premisesId,
     action: 'role.assigned',
     entityType: 'role_assignment',
@@ -248,8 +243,7 @@ export async function createUser(deps: PeopleDeps, c: Caller, input: NewUser): P
     const [u] = await t`insert into users (organization_id, full_name, email) values (${c.organizationId}, ${input.fullName}, ${input.email ?? null}) returning id`
     const id = u!.id as string
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c),
       action: 'user.created',
       entityType: 'user',
       entityId: id,
@@ -291,7 +285,7 @@ async function addLogin(deps: PeopleDeps, c: Caller, userId: string, input: { st
     passwordChangeRequired: true,
   }).catch(identityError)
   await withTenant(deps.sql, c.organizationId, (t) =>
-    appendAudit(t, c.organizationId, { actorUserId: c.userId, actorRole: actingRole(c), action: 'user.login_created', entityType: 'user', entityId: userId, after: { login: created.login } }),
+    appendAudit(t, c.organizationId, { ...actorOf(c), action: 'user.login_created', entityType: 'user', entityId: userId, after: { login: created.login } }),
   )
 }
 
@@ -301,8 +295,7 @@ export async function updateUser(deps: PeopleDeps, c: Caller, id: string, input:
     const after = { fullName: input.fullName ?? u.fullName, email: input.email === undefined ? u.email : input.email }
     await t`update users set full_name = ${after.fullName}, email = ${after.email} where id = ${id}`
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c),
       action: 'user.updated',
       entityType: 'user',
       entityId: id,
@@ -326,8 +319,7 @@ export async function setUserStatus(deps: PeopleDeps, c: Caller, id: string, sta
     }
     const [r] = await t`update users set status = ${status} where id = ${id} returning auth_user_id`
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c),
       action: status === 'Suspended' ? 'user.suspended' : 'user.reactivated',
       entityType: 'user',
       entityId: id,
@@ -381,8 +373,7 @@ export async function endRole(deps: PeopleDeps, c: Caller, assignmentId: string,
       returning id, role::text as role, premises_id, effective_from::text as effective_from, effective_to::text as effective_to`
     const after = assignment(u!)
     await appendAudit(t, c.organizationId, {
-      actorUserId: c.userId,
-      actorRole: actingRole(c),
+      ...actorOf(c),
       premisesId: after.premisesId,
       action: 'role.ended',
       entityType: 'role_assignment',
