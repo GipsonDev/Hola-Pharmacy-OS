@@ -220,6 +220,14 @@ describe('roles', () => {
     expect(again.json()).toMatchObject({ error: { code: 'role_already_ended' } })
   })
 
+  it('ending a role that has not started yet cancels it (it never applies)', async () => {
+    const start = '2099-01-10'
+    const made = await call('POST', `${P}/users/${ids.user_cash_a1}/roles`, { jar: jars.owner_a!, body: { role: 'PharmTech', premisesId: ids.prem_a1, effectiveFrom: start } })
+    expect(made.statusCode).toBe(201)
+    const ended = await call('POST', `${P}/role-assignments/${(made.json() as { id: string }).id}/end`, { jar: jars.owner_a!, body: { reason: 'plans changed' } })
+    expect(ended.json()).toMatchObject({ effectiveFrom: start, effectiveTo: '2099-01-09' })
+  })
+
   it('an Owner whose own role is ending cannot remove the only open-ended Owner', async () => {
     const roleOf = async (k: string) =>
       ((await call('GET', `${P}/users/${ids[`user_${k}`]}`, { jar: jars.owner_a! })).json() as User).assignments.find((a) => a.role === 'Owner')!.id

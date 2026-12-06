@@ -335,7 +335,9 @@ export async function endRole(deps: PeopleDeps, c: Caller, assignmentId: string,
     if (!canAssignRole(c.access, before)) throw new PeopleError(403, 'not_permitted')
     const now = await today(t)
     if (before.effectiveTo !== null && before.effectiveTo < now) throw new PeopleError(409, 'role_already_ended')
-    const lastDay = input.lastDay ?? earliestLastDay(now)
+    // Default: today; for a role that has not started yet, the day before it starts (it then never applies).
+    const cancelFuture = previousDay(before.effectiveFrom)
+    const lastDay = input.lastDay ?? (cancelFuture > earliestLastDay(now) ? cancelFuture : earliestLastDay(now))
     if (lastDay < earliestLastDay(now)) throw new PeopleError(400, 'role_end_in_past')
     if (lastDay < previousDay(before.effectiveFrom)) throw new PeopleError(400, 'role_ends_before_start')
     if (before.role === 'Owner') await keepAnOwner(t, { assignmentId })
