@@ -111,7 +111,7 @@ export function registerIdentity(app: FastifyInstance, identity: Identity, deps:
   identity.authenticated(
     app,
     async (me) => {
-      me.get('/', { config: { allowMfaPending: true } }, async (req) => {
+      me.get('/', { config: { allowMfaPending: true, allowPasswordChangePending: true } }, async (req) => {
         const c = callerOf(req)
         return {
           user: { id: c.userId, name: c.name, username: c.username },
@@ -119,6 +119,7 @@ export function registerIdentity(app: FastifyInstance, identity: Identity, deps:
           roles: c.roles,
           assignments: c.access.assignments,
           mfa: c.mfa,
+          passwordChangeRequired: c.passwordChangeRequired,
           sessionExpiresAt: c.sessionExpiresAt.toISOString(),
         }
       })

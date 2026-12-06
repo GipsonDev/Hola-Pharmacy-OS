@@ -5,6 +5,7 @@ import { buildIdentity, registerIdentity, type Identity, type IdentityDeps } fro
 import { logAuthAudit } from './modules/identity/audit.ts'
 import { buildTerminals, registerTerminalRoutes, type TerminalsDeps } from './modules/terminals/routes.ts'
 import { organizationRoutes } from './modules/organization/routes.ts'
+import { peopleRoutes } from './modules/people/routes.ts'
 
 /**
  * Modular monolith: one Fastify plugin per spec domain under src/modules/<domain>.
@@ -67,6 +68,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (terminals) registerTerminalRoutes(app, identity, terminals.serviceDeps)
     // Organization structure (Step 1.4): signed in, MFA where the role requires it.
     identity.authenticated(app, organizationRoutes(deps.identity.sql), '/v1/organization')
+    // Users, logins and role assignments (Step 1.5).
+    identity.authenticated(
+      app,
+      peopleRoutes({ sql: deps.identity.sql, identity, breachedPasswordCheck: deps.identity.config.breachedPasswordCheck }),
+      '/v1/people',
+    )
     // Offline sync needs a signed-in user AND an active terminal (Step 1.3).
     if (deps.sync.requireTerminal) identity.authenticated(app, async (s) => s.register(syncRoutes, { deps: deps.sync }), '/v1/sync')
     else app.register(syncRoutes, { prefix: '/v1/sync', deps: deps.sync })

@@ -40,25 +40,45 @@ function isUniqueViolation(e: unknown): boolean {
  * The only way logins are created (public sign-up is disabled). Callers (Step 1.5) must
  * have checked that an Owner/GM is doing this.
  */
-export async function createStaffLogin(
+/**
+ * The checks a new login must pass, without creating anything: lets a caller refuse before it
+ * creates the user the login is for. Returns the login (organization code + staff number).
+ */
+export async function checkStaffLogin(
   deps: Deps,
-  input: { organizationId: string; userId: string; staffNumber: string; name: string; password: string; email?: string },
-): Promise<{ authUserId: string; login: string }> {
+  input: { organizationId: string; staffNumber: string; password: string },
+): Promise<{ login: string }> {
   const staffNumber = input.staffNumber.toLowerCase()
   if (!STAFF_NUMBER_PATTERN.test(staffNumber)) throw new IdentityError(400, 'invalid_staff_number', 'Staff number must be 3–30 letters, digits or hyphens')
   if (input.password.length < MIN_PASSWORD_LENGTH) throw new IdentityError(400, 'password_too_short', `Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
   if (deps.breachedPasswordCheck && (await isPasswordCompromised(input.password)))
     throw new IdentityError(400, 'password_compromised', 'This password appears in known data breaches; choose another')
-  if (!(await deps.repo.tenantUserExistsUnlinked(input.organizationId, input.userId)))
-    throw new IdentityError(404, 'user_not_found', 'No unlinked user with this id in the organization')
   const code = await deps.repo.organizationLoginCode(input.organizationId)
   if (!code) throw new IdentityError(409, 'organization_login_code_missing', 'Set the organization login code before creating logins')
   // Staff numbers are unique per organization: the stored login carries the organization's code.
   const login = loginFor(code, staffNumber)
-
-  const ctx = await deps.auth.$context
   if (await deps.repo.findAuthUser({ username: login }))
     throw new IdentityError(409, 'staff_number_taken', 'This staff number is already used in your organization')
+  return { login }
+}
+
+export async function createStaffLogin(
+  deps: Deps,
+  input: {
+    organizationId: string
+    userId: string
+    staffNumber: string
+    name: string
+    password: string
+    email?: string
+    /** Set when someone other than the holder chose the password: they must change it before anything else. */
+    passwordChangeRequired?: boolean
+  },
+): Promise<{ authUserId: string; login: string }> {
+  const { login } = await checkStaffLogin(deps, input)
+  if (!(await deps.repo.tenantUserExistsUnlinked(input.organizationId, input.userId)))
+    throw new IdentityError(404, 'user_not_found', 'No unlinked user with this id in the organization')
+  const ctx = await deps.auth.$context
   // Staff without email get a placeholder that is never mailed (ADR 0004 §1, answer 4).
   const email = (input.email ?? `staff-${login}@staff.hola.invalid`).toLowerCase()
   let user: { id: string }
@@ -70,6 +90,8 @@ export async function createStaffLogin(
     throw e
   }
   try {
+    // Before the login is usable (linked), so there is no moment it works without the flag.
+    if (input.passwordChangeRequired) await deps.repo.requirePasswordChange(user.id)
     await ctx.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: await ctx.password.hash(input.password) })
     if (!(await deps.repo.linkAuthUser(input.organizationId, input.userId, user.id))) throw new IdentityError(409, 'already_linked', 'User already has a login')
   } catch (e) {

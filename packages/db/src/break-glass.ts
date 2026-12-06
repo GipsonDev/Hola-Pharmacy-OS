@@ -33,7 +33,7 @@ export async function breakGlassUnlockOwner(
     const [isOwner] = await tx`
       select 1 from public.role_assignments
       where user_id = ${target.user_id} and role = 'Owner'
-        and effective_from <= current_date and (effective_to is null or effective_to >= current_date)`
+        and effective_from <= public.app_business_day() and (effective_to is null or effective_to >= public.app_business_day())`
     if (!isOwner) throw new Error('Break-glass is for Owner accounts only')
 
     await tx`delete from auth.login_failure where user_id = ${target.auth_user_id}`

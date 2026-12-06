@@ -3,7 +3,7 @@
  * back office and POS (screens). The Kiswahili is a DRAFT: have a native speaker check it before
  * the pilot.
  */
-import type { LicenceStatus, PremisesCategory } from './types.ts'
+import type { AppRole, LicenceStatus, PremisesCategory } from './types.ts'
 
 export type Lang = 'en' | 'sw'
 export type Label = Readonly<Record<Lang, string>>
@@ -44,6 +44,41 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     sw: 'Ghala, karantini au mzigo ulio njiani hauwezi kuuzwa',
   },
   legal_entity_not_found: { en: 'Legal entity not found', sw: 'Taasisi ya kisheria haikupatikana' },
+  // people (Step 1.5)
+  user_not_found: { en: 'User not found', sw: 'Mtumiaji hakupatikana' },
+  premises_not_found: { en: 'Premises not found', sw: 'Tawi halikupatikana' },
+  cannot_change_self: { en: 'You cannot change your own roles or status', sw: 'Huwezi kubadilisha majukumu au hali yako mwenyewe' },
+  last_owner: { en: 'The organization must keep at least one active Owner', sw: 'Taasisi lazima ibaki na angalau Mmiliki mmoja aliye hai' },
+  role_already_assigned: { en: 'This user already has this role here', sw: 'Mtumiaji huyu tayari ana jukumu hili hapa' },
+  role_premises_required: { en: 'This role must be given at a premises', sw: 'Jukumu hili lazima litolewe kwa tawi fulani' },
+  role_premises_not_allowed: { en: 'This role covers the whole organization, not one premises', sw: 'Jukumu hili ni la taasisi nzima, si la tawi moja' },
+  role_starts_in_past: { en: 'A role cannot start before today', sw: 'Jukumu haliwezi kuanza kabla ya leo' },
+  role_ends_before_start: { en: 'A role cannot end before it starts', sw: 'Jukumu haliwezi kuisha kabla halijaanza' },
+  role_end_in_past: {
+    en: 'A role can end today at the earliest; to stop someone working now, suspend them',
+    sw: 'Jukumu linaweza kuisha leo mapema zaidi; kumzuia mtu sasa hivi, msimamishe',
+  },
+  suspended_by_owner: { en: 'Only an Owner can lift a suspension an Owner made', sw: 'Ni Mmiliki pekee anayeweza kuondoa usimamishaji uliofanywa na Mmiliki' },
+  password_change_required: { en: 'Change your password before continuing', sw: 'Badilisha nenosiri lako kabla ya kuendelea' },
+  role_already_ended:{ en: 'This role has already ended', sw: 'Jukumu hili tayari limeisha' },
+  login_exists: { en: 'This user already has a login', sw: 'Mtumiaji huyu tayari ana akaunti ya kuingia' },
+  staff_number_taken: { en: 'This staff number is already used in your organization', sw: 'Namba hii ya mfanyakazi tayari inatumika katika taasisi yako' },
+  login_taken: { en: 'This staff number or email is already used', sw: 'Namba hii ya mfanyakazi au barua pepe tayari inatumika' },
+  invalid_staff_number: { en: 'Staff number must be 3–30 letters, digits or hyphens', sw: 'Namba ya mfanyakazi iwe herufi, tarakimu au vistari 3–30' },
+  password_too_short: { en: 'Password must be at least 10 characters', sw: 'Nenosiri liwe na angalau herufi 10' },
+  password_compromised: { en: 'This password appears in known data breaches; choose another', sw: 'Nenosiri hili limeonekana katika uvujaji wa taarifa; chagua jingine' },
+  organization_login_code_missing: { en: 'Set the organization login code before creating logins', sw: 'Weka msimbo wa kuingia wa taasisi kabla ya kuunda akaunti' },
+}
+
+export const APP_ROLE_LABELS: Readonly<Record<AppRole, Label>> = {
+  Owner: { en: 'Owner', sw: 'Mmiliki' },
+  'General Manager': { en: 'General Manager', sw: 'Meneja Mkuu' },
+  'Superintendent / PIC': { en: 'Superintendent / Pharmacist-in-Charge', sw: 'Msimamizi / Mfamasia Mhusika' },
+  // An app role, not the professional designation (that is a credential, §3.3): keep the role's own name.
+  PharmTech: { en: 'PharmTech', sw: 'PharmTech' },
+  'Inventory Officer': { en: 'Inventory Officer', sw: 'Afisa Stoo' },
+  Cashier: { en: 'Cashier', sw: 'Keshia' },
+  'System Administrator': { en: 'System Administrator', sw: 'Msimamizi wa Mfumo' },
 }
 
 /** Picks Kiswahili for an Accept-Language that prefers "sw", English otherwise. */
