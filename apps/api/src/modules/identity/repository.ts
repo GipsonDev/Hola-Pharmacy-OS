@@ -39,8 +39,8 @@ export function identityRepository(sql: Sql) {
           select role::text as role, premises_id
           from role_assignments
           where user_id = ${userId}
-            and effective_from <= current_date
-            and (effective_to is null or effective_to >= current_date)`,
+            and effective_from <= app_business_day()
+            and (effective_to is null or effective_to >= app_business_day())`,
       )
       return { userId, assignments: rows.map((r) => ({ role: r.role as AppRole, premisesId: (r.premises_id as string | null) ?? null })) }
     },
@@ -154,7 +154,7 @@ export function identityRepository(sql: Sql) {
         if (!u) return null
         const roles = await tx`
           select role::text as role, premises_id from role_assignments
-          where user_id = ${userId} and effective_from <= current_date and (effective_to is null or effective_to >= current_date)`
+          where user_id = ${userId} and effective_from <= app_business_day() and (effective_to is null or effective_to >= app_business_day())`
         return {
           authUserId: (u.auth_user_id as string | null) ?? null,
           access: { userId, assignments: roles.map((r) => ({ role: r.role as AppRole, premisesId: (r.premises_id as string | null) ?? null })) },
