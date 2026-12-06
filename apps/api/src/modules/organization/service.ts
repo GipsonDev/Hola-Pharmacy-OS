@@ -23,6 +23,8 @@ export class OrgError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** Extra fields for the error body (e.g. why a premises is not ready). */
+    readonly detail?: Record<string, unknown>,
   ) {
     super(code)
   }
@@ -40,7 +42,14 @@ export type PremisesView = {
   licenceNumber: string | null
   licenceExpiry: string | null
   picAssignment: string | null
+  /** The named PIC (Step 1.6); the gate uses this. */
+  picUserId: string | null
+  licenceEvidenceDocumentId: string | null
+  licenceVerifiedBy: string | null
+  licenceVerifiedAt: string | null
   sellingEnabled: boolean
+  sellingChangedBy: string | null
+  sellingChangedAt: string | null
   region: string | null
 }
 export type Warehouse = { id: string; legalEntityId: string; name: string; authorizationStatus: LicenceStatus }
@@ -49,7 +58,7 @@ export type StockLocation = { id: string; premisesId: string | null; warehouseId
 const day = (v: unknown): string | null => (v == null ? null : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10))
 const bool = (v: unknown) => v === true || v === 't' || v === 'true'
 const legalEntity = (r: Record<string, unknown>): LegalEntity => ({ id: r.id as string, legalName: r.legal_name as string, tin: (r.tin as string | null) ?? null })
-const premises = (r: Record<string, unknown>): PremisesView => ({
+export const premises = (r: Record<string, unknown>): PremisesView => ({
   id: r.id as string,
   legalEntityId: r.legal_entity_id as string,
   code: r.code as string,
@@ -60,7 +69,13 @@ const premises = (r: Record<string, unknown>): PremisesView => ({
   licenceNumber: (r.licence_number as string | null) ?? null,
   licenceExpiry: day(r.licence_expiry),
   picAssignment: (r.pic_assignment as string | null) ?? null,
+  picUserId: (r.pic_user_id as string | null) ?? null,
+  licenceEvidenceDocumentId: (r.licence_evidence_document_id as string | null) ?? null,
+  licenceVerifiedBy: (r.licence_verified_by as string | null) ?? null,
+  licenceVerifiedAt: (r.licence_verified_at as string | null) ?? null,
   sellingEnabled: bool(r.selling_enabled),
+  sellingChangedBy: (r.selling_changed_by as string | null) ?? null,
+  sellingChangedAt: (r.selling_changed_at as string | null) ?? null,
   region: (r.region as string | null) ?? null,
 })
 const warehouse = (r: Record<string, unknown>): Warehouse => ({
@@ -78,12 +93,14 @@ const location = (r: Record<string, unknown>): StockLocation => ({
   sellable: bool(r.sellable),
 })
 
-const PREMISES_COLS = `id, legal_entity_id, code, name, category::text as category, status, licence_status::text as licence_status,
-  licence_number, licence_expiry::text as licence_expiry, pic_assignment, selling_enabled, region`
+export const PREMISES_COLS = `id, legal_entity_id, code, name, category::text as category, status, licence_status::text as licence_status,
+  licence_number, licence_expiry::text as licence_expiry, pic_assignment, pic_user_id, licence_evidence_document_id, licence_verified_by,
+  to_char(licence_verified_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as licence_verified_at, selling_enabled, selling_changed_by,
+  to_char(selling_changed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as selling_changed_at, region`
 const WAREHOUSE_COLS = 'id, legal_entity_id, name, authorization_status::text as authorization_status'
 
 /** The role the caller acts in for an audited change (most senior first). */
-function actingRole(c: Caller): AppRole | null {
+export function actingRole(c: Caller): AppRole | null {
   for (const r of ['Owner', 'General Manager'] as const) if (c.roles.includes(r)) return r
   return c.roles[0] ?? null
 }

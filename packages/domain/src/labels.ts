@@ -80,6 +80,21 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     en: 'Only the holder can change a verified credential; to stop it counting, suspend it',
     sw: 'Ni mmiliki wa cheti pekee anayeweza kubadilisha cheti kilichothibitishwa; kukizuia, kisimamishe',
   },
+  // premises activation and the Compliance Register (Step 1.6)
+  premises_not_ready: { en: 'Selling cannot be switched on: the premises is not ready', sw: 'Uuzaji hauwezi kuwashwa: tawi halijawa tayari' },
+  licence_not_pending: { en: 'Only a licence pending verification can be verified', sw: 'Ni leseni inayosubiri uthibitisho pekee inayoweza kuthibitishwa' },
+  licence_changed: {
+    en: 'The licence changed since you checked it; review it again before verifying',
+    sw: 'Leseni imebadilika tangu ulipoikagua; ikague tena kabla ya kuthibitisha',
+  },
+  licence_expired: { en: 'The licence expiry date has passed', sw: 'Tarehe ya kuisha kwa leseni imepita' },
+  licence_details_missing: { en: 'Enter the licence number and expiry date first', sw: 'Weka kwanza namba ya leseni na tarehe ya kuisha' },
+  pic_role_required: {
+    en: 'The pharmacist-in-charge must hold the Superintendent / PIC role at this premises',
+    sw: 'Mfamasia mhusika lazima awe na jukumu la Msimamizi / Mfamasia Mhusika katika tawi hili',
+  },
+  obligation_not_found: { en: 'Obligation not found', sw: 'Wajibu haukupatikana' },
+  obligation_done: { en: 'This obligation is already completed', sw: 'Wajibu huu tayari umekamilika' },
   credential_changed: {
     en: 'This credential changed since you checked it; review it again before verifying',
     sw: 'Cheti hiki kimebadilika tangu ulipokikagua; kikague tena kabla ya kuthibitisha',
@@ -89,6 +104,33 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   unsupported_document_type: { en: 'Upload a PDF, JPEG or PNG file', sw: 'Pakia faili la PDF, JPEG au PNG' },
   document_too_large: { en: 'The file is larger than 10 MB', sw: 'Faili ni kubwa kuliko MB 10' },
   document_type_mismatch: { en: 'The file content does not match its type', sw: 'Maudhui ya faili hayalingani na aina yake' },
+}
+
+/** Premises activation (Step 1.6): why an item is not ready, and why selling cannot be switched on. */
+export const READINESS_MESSAGES: Readonly<Record<string, Label>> = {
+  licence_not_verified: { en: 'The licence has not been verified by a pharmacist', sw: 'Leseni haijathibitishwa na mfamasia' },
+  licence_expired: { en: 'The licence has expired or has no expiry date', sw: 'Leseni imeisha muda au haina tarehe ya kuisha' },
+  pic_not_named: { en: 'No pharmacist-in-charge is named', sw: 'Hakuna mfamasia mhusika aliyetajwa' },
+  pic_not_in_post: {
+    en: 'The named pharmacist-in-charge no longer holds that role here, or is suspended',
+    sw: 'Mfamasia mhusika aliyetajwa hana tena wadhifa huo hapa, au amesimamishwa',
+  },
+  pic_credential_missing: {
+    en: "The pharmacist-in-charge has no verified, unexpired credential here of the required designation",
+    sw: 'Mfamasia mhusika hana cheti kilichothibitishwa na kilicho hai hapa cha aina inayotakiwa',
+  },
+  selling_disabled: { en: 'Selling has not been switched on', sw: 'Uuzaji haujawashwa' },
+  premises_inactive: { en: 'The premises is inactive', sw: 'Tawi halifanyi kazi' },
+}
+
+export const OBLIGATION_KINDS = ['Licence renewal', 'Inspection', 'Credential renewal', 'Other'] as const
+export type ObligationKind = (typeof OBLIGATION_KINDS)[number]
+
+export const OBLIGATION_KIND_LABELS: Readonly<Record<ObligationKind, Label>> = {
+  'Licence renewal': { en: 'Licence renewal', sw: 'Kuhuisha leseni' },
+  Inspection: { en: 'Inspection', sw: 'Ukaguzi' },
+  'Credential renewal': { en: 'Credential renewal', sw: 'Kuhuisha cheti' },
+  Other: { en: 'Other', sw: 'Nyingine' },
 }
 
 export const CREDENTIAL_DESIGNATION_LABELS: Readonly<Record<CredentialDesignation, Label>> = {
@@ -123,5 +165,5 @@ export function preferredLang(acceptLanguage: string | undefined): Lang {
 }
 
 export function errorMessage(code: string, lang: Lang): string {
-  return ERROR_MESSAGES[code]?.[lang] ?? code
+  return ERROR_MESSAGES[code]?.[lang] ?? READINESS_MESSAGES[code]?.[lang] ?? code
 }

@@ -74,7 +74,7 @@ export function syncLoaders(sql: Sql) {
       const [p] = await withTenant(
         sql,
         organizationId,
-        (tx) => tx`select id, organization_id, name, code, category::text, status, licence_status::text, licence_expiry, pic_assignment, selling_enabled
+        (tx) => tx`select id, organization_id, name, code, category::text, status, licence_status::text, licence_expiry, pic_assignment, pic_user_id, selling_enabled
                    from premises where id = ${premisesId}`,
       )
       if (!p) return undefined
@@ -88,6 +88,7 @@ export function syncLoaders(sql: Sql) {
         licenceStatus: p.licence_status,
         licenceExpiry: day(p.licence_expiry),
         picAssignment: p.pic_assignment ?? null,
+        picUserId: p.pic_user_id ?? null,
         sellingEnabled: p.selling_enabled === true || p.selling_enabled === 't',
       } as Premises
     },
@@ -103,8 +104,12 @@ export function syncLoaders(sql: Sql) {
     },
 
     async credentials(organizationId: string, premisesId: string): Promise<ProfessionalCredential[]> {
-      const rows = await withTenant(sql, organizationId, (tx) => tx`select premises_id, status, expiry from professional_credentials where premises_id = ${premisesId}`)
-      return rows.map((r) => ({ premisesId: r.premises_id, status: r.status, expiry: day(r.expiry)! }))
+      const rows = await withTenant(
+        sql,
+        organizationId,
+        (tx) => tx`select user_id, premises_id, designation, status, expiry from professional_credentials where premises_id = ${premisesId}`,
+      )
+      return rows.map((r) => ({ userId: r.user_id, premisesId: r.premises_id, designation: r.designation, status: r.status, expiry: day(r.expiry)! }))
     },
 
     /** The actor as they were at occurredAt: membership, status from the history, assignments. */

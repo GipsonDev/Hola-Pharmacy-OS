@@ -31,6 +31,8 @@ export type SaleContext = {
   syncedByUserId: string
   premises: Premises | undefined
   credentials: ReadonlyArray<ProfessionalCredential>
+  /** The premises' named PIC as they are now (null if none is named). */
+  pic: ActorFacts | null
   actor: ActorFacts
   now: Date
 }
@@ -60,7 +62,7 @@ export function decideSale(event: SaleCommittedV1, ctx: SaleContext, seq: Sequen
   else if (event.sequence > seq.lastSequence + 1)
     exceptions.push(`Sequence gap on ${event.terminalId}: expected ${seq.lastSequence + 1}, received ${event.sequence}`)
 
-  const gate = premisesActivationIssues(ctx.premises, ctx.credentials, ctx.now)
+  const gate = premisesActivationIssues(ctx.premises, ctx.credentials, ctx.pic, ctx.now)
   if (gate.length) review.push(`Not ready to sell: ${gate.join('; ')}`)
   const lineTotal = event.lines.reduce((sum, l) => sum + l.unitPrice * l.packQuantity, 0)
   if (event.total !== lineTotal - event.discount) review.push('Line totals do not match the sale total')

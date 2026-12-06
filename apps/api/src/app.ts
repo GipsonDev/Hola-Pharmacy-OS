@@ -71,7 +71,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerIdentity(app, identity, { breachedPasswordCheck: deps.identity.config.breachedPasswordCheck })
     if (terminals) registerTerminalRoutes(app, identity, terminals.serviceDeps)
     // Organization structure (Step 1.4): signed in, MFA where the role requires it.
-    identity.authenticated(app, organizationRoutes(deps.identity.sql), '/v1/organization')
+    // Activation (Step 1.6) adds licence evidence routes when a document store is given.
+    identity.authenticated(
+      app,
+      organizationRoutes(deps.identity.sql, deps.documents ? { store: deps.documents, identity } : undefined),
+      '/v1/organization',
+    )
     // Users, logins and role assignments (Step 1.5).
     identity.authenticated(
       app,

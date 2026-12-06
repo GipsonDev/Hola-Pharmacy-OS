@@ -113,6 +113,10 @@ beforeAll(async () => {
     values (${evidenceId}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'0'.repeat(64)}, ${ids.org_a! + '/' + evidenceId}, ${ids.user_pic_a1!})`
   await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
     values (${ids.org_a!}, ${ids.user_pic_a1!}, ${ids.prem_a1!}, 'Pharmacist', 'DEMO-0001', 'Fictional council (demo)', 'Verified', '2030-12-31', ${evidenceId}, ${ids.user_owner_a!})`
+  // a1 names that PIC (Step 1.6: the gate needs the named PIC's own credential). Naming a PIC switches
+  // selling off (0014), so switch it on again afterwards.
+  await owner`update premises set pic_user_id = ${ids.user_pic_a1!} where id = ${ids.prem_a1!}`
+  await owner`update premises set selling_enabled = true where id = ${ids.prem_a1!}`
   // Suspension history (written by the users trigger; backdated here for the test).
   await owner`insert into user_status_changes (organization_id, user_id, status, changed_at)
     values (${ids.org_a!}, ${ids.user_susp_before!}, 'Suspended', ${new Date(Date.now() - 2 * DAY).toISOString()}::timestamptz)`

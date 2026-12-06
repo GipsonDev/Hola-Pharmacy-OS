@@ -1,10 +1,10 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
-import rateLimit from '@fastify/rate-limit'
 import { z } from 'zod'
 import { CREDENTIAL_DESIGNATIONS, errorMessage, preferredLang } from '@hola/domain'
 import { callerOf } from '../identity/caller.ts'
 import type { Identity } from '../identity/routes.ts'
-import { DocumentError, MAX_DOCUMENT_BYTES, uploadEvidence } from '../documents/service.ts'
+import { DocumentError, uploadEvidence } from '../documents/service.ts'
+import { registerUploadRoute } from '../documents/upload.ts'
 import * as credentials from './service.ts'
 
 /** Error in the caller's language (Accept-Language: sw → Kiswahili, otherwise English). */
@@ -113,36 +113,8 @@ export function credentialsRoutes(deps: CredentialsRouteDeps): FastifyPluginAsyn
     })
 
     // Evidence upload: the raw file is the body (PDF, JPEG or PNG; at most 10 MB).
-    app.register(async (scope) => {
-      // In order, BEFORE the body is read: the rate limit (an onRequest hook), then origin and session
-      // (database lookups) in preParsing, which runs after every onRequest hook and before the body is
-      // parsed. So an anonymous client can neither make the API buffer 10 MB nor flood session lookups.
-      // (The scope's preHandler hooks run origin and session again, after parsing.)
-      // global: false and the limit on the route itself: the plugin is not encapsulated, so a global
-      // limit would land on the whole credentials plugin. Route-level onRequest still runs before preParsing.
-      await scope.register(rateLimit, { global: false })
-      scope.addHook('preParsing', async (req, reply, payload) => {
-        await deps.identity.originGuard.call(scope, req, reply)
-        if (!reply.sent) await deps.identity.authenticate.call(scope, req, reply)
-        return payload
-      })
-      scope.removeAllContentTypeParsers()
-      scope.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_DOCUMENT_BYTES }, (_req, body, done) => done(null, body))
-      scope.setErrorHandler((error, req, reply) => {
-        const e = error as { statusCode?: number; code?: string }
-        if (e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return fail(req, reply, new DocumentError(413, 'document_too_large'))
-        if (e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || e.code === 'FST_ERR_CTP_EMPTY_TYPE') return fail(req, reply, new DocumentError(415, 'unsupported_document_type'))
-        throw error
-      })
-      scope.post('/evidence', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
-        const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
-        const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
-        try {
-          return reply.status(201).send(await uploadEvidence(deps, callerOf(req), type, bytes))
-        } catch (e) {
-          return fail(req, reply, e)
-        }
-      })
-    })
+    registerUploadRoute(app, '/evidence', deps.identity, fail, async (req, reply, type, bytes) =>
+      reply.status(201).send(await uploadEvidence(deps, callerOf(req), 'Credential evidence', type, bytes)),
+    )
   }
 }

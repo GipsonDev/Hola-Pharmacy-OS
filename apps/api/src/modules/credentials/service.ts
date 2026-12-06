@@ -91,6 +91,24 @@ function locked<T>(sql: Sql, c: Caller, work: (t: TransactionSql) => Promise<T>)
   })
 }
 
+/** The credentials held at a premises, as rule facts with their ids (premises gate, Compliance Register). */
+export async function credentialsAtPremises(t: TransactionSql, premisesId: string): Promise<Array<CredentialFacts & { id: string }>> {
+  const rows = await t`select id, user_id, premises_id, designation, status, expiry::text as expiry from professional_credentials where premises_id = ${premisesId}`
+  return rows.map((r) => ({
+    id: r.id as string,
+    userId: r.user_id as string,
+    premisesId: r.premises_id as string,
+    designation: r.designation as CredentialDesignation,
+    status: r.status as CredentialStatus,
+    expiry: r.expiry as string,
+  }))
+}
+
+/** A user's credentials, as rule facts (e.g. whether they verify). */
+export function credentialFactsOf(t: TransactionSql, userId: string): Promise<CredentialFacts[]> {
+  return factsOf(t, userId)
+}
+
 /** A user's credentials, as rule facts. */
 async function factsOf(t: TransactionSql, userId: string): Promise<CredentialFacts[]> {
   const rows = await t`select user_id, premises_id, designation, status, expiry::text as expiry from professional_credentials where user_id = ${userId}`
@@ -132,7 +150,7 @@ async function visibleCredential(t: TransactionSql, c: Caller, id: string, lock 
 }
 
 async function attachable(t: TransactionSql, c: Caller, documentId: string, exceptCredentialId?: string) {
-  await evidenceForAttachment(t, c, documentId)
+  await evidenceForAttachment(t, c, documentId, 'Credential evidence')
   const [used] = await t`select 1 from professional_credentials where evidence_document_id = ${documentId} and id is distinct from ${exceptCredentialId ?? null}::uuid`
   if (used) throw new CredentialError(409, 'evidence_in_use')
 }

@@ -28,6 +28,29 @@ export const premises = pgTable('premises', {
   picAssignment: text('pic_assignment'),
   sellingEnabled: boolean('selling_enabled').notNull(),
   region: text('region'),
+  // 0014: activation (Step 1.6)
+  picUserId: uuid('pic_user_id'),
+  licenceEvidenceDocumentId: uuid('licence_evidence_document_id'),
+  licenceVerifiedBy: uuid('licence_verified_by'),
+  licenceVerifiedAt: timestamp('licence_verified_at', { withTimezone: true }),
+  sellingChangedBy: uuid('selling_changed_by'),
+  sellingChangedAt: timestamp('selling_changed_at', { withTimezone: true }),
+})
+
+// 0014: the Compliance Register (Step 1.6)
+export const complianceObligations = pgTable('compliance_obligations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  kind: text('kind').$type<'Licence renewal' | 'Inspection' | 'Credential renewal' | 'Other'>().notNull(),
+  title: text('title').notNull(),
+  dueOn: date('due_on').notNull(),
+  status: text('status').$type<'Open' | 'Done'>().notNull(),
+  note: text('note'),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  completedBy: uuid('completed_by'),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
 })
 
 export const stockLocations = pgTable('stock_locations', {
@@ -158,7 +181,7 @@ export const professionalCredentials = pgTable('professional_credentials', {
 export const documents = pgTable('documents', {
   id: uuid('id').primaryKey().defaultRandom(),
   organizationId: uuid('organization_id').notNull(),
-  kind: text('kind').$type<'Credential evidence'>().notNull(),
+  kind: text('kind').$type<'Credential evidence' | 'Licence evidence'>().notNull(), // 0014: licence evidence
   contentType: text('content_type').$type<'application/pdf' | 'image/jpeg' | 'image/png'>().notNull(),
   sizeBytes: integer('size_bytes').notNull(),
   sha256: text('sha256').notNull(),
