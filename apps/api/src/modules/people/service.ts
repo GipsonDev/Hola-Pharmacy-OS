@@ -16,6 +16,7 @@ import {
   earliestLastDay,
   previousDay,
   roleAssignmentProblem,
+  type PicFacts,
   type StaffAccess,
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
@@ -186,6 +187,27 @@ export async function picCandidate(t: TransactionSql, userId: string, premisesId
       where ra.user_id = u.id and ra.role = 'Superintendent / PIC' and ra.premises_id = ${premisesId}
         and ra.effective_from <= app_business_day() and (ra.effective_to is null or ra.effective_to >= app_business_day()))`
   return r ? { fullName: r.full_name as string } : null
+}
+
+/**
+ * The named PIC as they are now, for the premises gate (review of Step 1.6): whether they are a user of
+ * the organization (RLS), their current status and their role assignments. Inside the caller's transaction.
+ */
+export async function picFacts(t: TransactionSql, userId: string): Promise<PicFacts> {
+  const [u] = await t`select status from users where id = ${userId}`
+  if (!u) return { inOrganization: false, statusAtOccurredAt: null, assignments: [] }
+  const rows = await t`select role::text as role, premises_id, effective_from::text as effective_from, effective_to::text as effective_to
+    from role_assignments where user_id = ${userId}`
+  return {
+    inOrganization: true,
+    statusAtOccurredAt: u.status as 'Active' | 'Suspended',
+    assignments: rows.map((a) => ({
+      role: a.role as AppRole,
+      premisesId: (a.premises_id as string | null) ?? null,
+      effectiveFrom: a.effective_from as string,
+      effectiveTo: (a.effective_to as string | null) ?? null,
+    })),
+  }
 }
 
 // ---------------------------------------------------------------- reads

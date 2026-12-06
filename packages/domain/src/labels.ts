@@ -111,6 +111,10 @@ export const READINESS_MESSAGES: Readonly<Record<string, Label>> = {
   licence_not_verified: { en: 'The licence has not been verified by a pharmacist', sw: 'Leseni haijathibitishwa na mfamasia' },
   licence_expired: { en: 'The licence has expired or has no expiry date', sw: 'Leseni imeisha muda au haina tarehe ya kuisha' },
   pic_not_named: { en: 'No pharmacist-in-charge is named', sw: 'Hakuna mfamasia mhusika aliyetajwa' },
+  pic_not_in_post: {
+    en: 'The named pharmacist-in-charge no longer holds that role here, or is suspended',
+    sw: 'Mfamasia mhusika aliyetajwa hana tena wadhifa huo hapa, au amesimamishwa',
+  },
   pic_credential_missing: {
     en: "The pharmacist-in-charge has no verified, unexpired credential here of the required designation",
     sw: 'Mfamasia mhusika hana cheti kilichothibitishwa na kilicho hai hapa cha aina inayotakiwa',

@@ -23,7 +23,7 @@ const premises: Premises = {
   sellingEnabled: true,
 }
 
-function setup(overrides: Partial<Premises> = {}) {
+function setup(overrides: Partial<Premises> = {}, picRole: 'Superintendent / PIC' | 'Cashier' = 'Superintendent / PIC') {
   const caller: Caller = {
     organizationId: 'org',
     userId: U1,
@@ -32,10 +32,11 @@ function setup(overrides: Partial<Premises> = {}) {
     terminalEnrolledAt: '2026-01-01T00:00:00.000Z',
     loadPremises: async () => ({ ...premises, ...overrides }),
     loadCredentials: async () => [{ userId: 'pic', premisesId: MLG, designation: 'Pharmacist', status: 'Verified', expiry: '2030-01-01' }],
-    loadActor: async () => ({
+    // The sale's actor is a Cashier; the named PIC ('pic') holds the PIC role unless a test says otherwise.
+    loadActor: async (userId) => ({
       inOrganization: true,
       statusAtOccurredAt: 'Active',
-      assignments: [{ role: 'Cashier', premisesId: MLG, effectiveFrom: '2026-01-01', effectiveTo: null }],
+      assignments: [{ role: userId === 'pic' ? picRole : 'Cashier', premisesId: MLG, effectiveFrom: '2026-01-01', effectiveTo: null }],
     }),
   }
   return buildApp({ sync: { store: inMemorySyncStore(), authenticate: async (h) => (h.authorization ? caller : null) } })
@@ -86,6 +87,12 @@ describe('POST /v1/sync/events', () => {
   it('sends sales from a premises that is not ready to human review', async () => {
     const res = (await post(setup({ licenceStatus: 'Pending verification' }), [sale(1)])).json()
     expect(res.results[0].outcome.status).toBe('review_required')
+  })
+
+  it('sends sales to review once the named PIC no longer holds the PIC role there (review of Step 1.6)', async () => {
+    const res = (await post(setup({}, 'Cashier'), [sale(1)])).json()
+    expect(res.results[0].outcome.status).toBe('review_required')
+    expect(res.results[0].outcome.reasons.join()).toMatch(/pharmacist-in-charge/)
   })
 
   it('rejects malformed events and events from another terminal', async () => {

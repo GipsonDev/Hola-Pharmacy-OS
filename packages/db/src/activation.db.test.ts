@@ -76,12 +76,29 @@ describe('premises activation in the database (0014, 0015)', () => {
     await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
       values (${ids.org_a!}, ${ids.pic_a!}, ${ids.prem_a!}, 'Pharmacist', 'DEMO-ACT-1', 'Fictional council (demo)', 'Verified', app_business_day() + 365, ${doc}, ${ids.verifier_a!})`
     await expect(asA((t) => t`update premises set selling_enabled = true where id = ${ids.prem_a!}`)).rejects.toThrow(/not ready/)
+    // The named PIC must still be in post (0016): not suspended, still holding the PIC role here.
+    await owner`update users set status = 'Suspended' where id = ${ids.pic_a!}`
+    await expect(asA((t) => t`update premises set selling_enabled = true, selling_changed_by = ${ids.verifier_a!} where id = ${ids.prem_a!}`)).rejects.toThrow(/not ready/)
+    await owner`update users set status = 'Active' where id = ${ids.pic_a!}`
+    await owner`update role_assignments set effective_to = app_business_day() - 1 where user_id = ${ids.pic_a!}`
+    await expect(asA((t) => t`update premises set selling_enabled = true, selling_changed_by = ${ids.verifier_a!} where id = ${ids.prem_a!}`)).rejects.toThrow(/not ready/)
+    await owner`update role_assignments set effective_to = null where user_id = ${ids.pic_a!}`
     await asA((t) => t`update premises set selling_enabled = true, selling_changed_by = ${ids.verifier_a!} where id = ${ids.prem_a!}`)
     expect(await row()).toMatchObject({ selling_enabled: true })
     expect((await row()).selling_changed_at).toBeInstanceOf(Date)
   })
 
-  it('new licence evidence sends the licence back to verification and switches selling off', async () => {
+  it('naming the licence\'s verifier as PIC sends the licence back to verification; selling stops and names nobody (0016)', async () => {
+    await asA((t) => t`update premises set pic_user_id = ${ids.verifier_a!} where id = ${ids.prem_a!}`)
+    expect(await row()).toMatchObject({ licence_status: 'Pending verification', licence_verified_by: null, selling_enabled: false })
+    const [p] = await owner`select selling_changed_by from premises where id = ${ids.prem_a!}`
+    expect(p!.selling_changed_by).toBeNull()
+    await asA((t) => t`update premises set pic_user_id = ${ids.pic_a!} where id = ${ids.prem_a!}`)
+  })
+
+  it('new licence evidence sends a verified licence back to verification and switches selling off', async () => {
+    await asA((t) => t`update premises set licence_status = 'Verified', licence_verified_by = ${ids.verifier_a!} where id = ${ids.prem_a!}`)
+    await asA((t) => t`update premises set selling_enabled = true, selling_changed_by = ${ids.verifier_a!} where id = ${ids.prem_a!}`)
     const doc = randomUUID()
     await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
       values (${doc}, ${ids.org_a!}, 'Licence evidence', 'application/pdf', 10, ${'1'.repeat(64)}, ${ids.org_a! + '/' + doc}, ${ids.pic_a!})`

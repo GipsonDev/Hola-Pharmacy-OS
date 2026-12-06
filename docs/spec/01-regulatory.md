@@ -48,13 +48,16 @@
 
   • Official authority links; no claim of statutory submission unless an approved integration exists.
 
- As built (Phase 1 Step 1.6, decided 6 Dec 2026; migrations 0014–0015). Premises activation (AC-03):
+ As built (Phase 1 Step 1.6, decided 6 Dec 2026; migrations 0014–0016). Premises activation (AC-03):
   • Licence evidence is uploaded by the Owner or the premises' General Manager; the licence then waits for verification.
     New evidence sends a verified licence back to verification and stops selling.
   • The licence is verified by a credential verifier (a Superintendent / PIC with a valid Pharmacist credential), never by
     the premises' own named PIC. The verifier confirms the number, expiry and evidence they saw; if any changed meanwhile,
     the verification is refused. The Owner or a verifier may suspend a licence, with a reason; selling stops at once.
-  • The Owner names the PIC: a user holding the Superintendent / PIC role at the premises. Naming a new PIC stops selling.
+  • The Owner names the PIC: a user holding the Superintendent / PIC role at the premises. Naming a new PIC stops selling;
+    naming the person who verified the licence sends the licence back to verification. The PIC must stay in post: once
+    their role there ends or they are suspended, the gate refuses sales (counter and sync replay) and selling cannot be
+    switched on until another PIC is named.
   • The premises gate needs the named PIC to hold a valid credential at that premises: a Pharmacist for retail and wholesale;
     for an ADDO, an ADDO Dispenser or higher (pending the superintendent pharmacist's confirmation).
   • Selling is switched on by the Owner or the premises' General Manager only when the premises is active, the licence is

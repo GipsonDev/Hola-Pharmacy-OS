@@ -30,7 +30,7 @@ import type { Caller } from '../identity/caller.ts'
 import { appendAudit } from '../audit/service.ts'
 import { credentialFactsOf, credentialsAtPremises } from '../credentials/service.ts'
 import { evidenceForAttachment, readDocument, uploadEvidence, type DocumentsDeps } from '../documents/service.ts'
-import { picCandidate } from '../people/service.ts'
+import { picCandidate, picFacts } from '../people/service.ts'
 import { actingRole, OrgError, PREMISES_COLS, premises as premisesView, type PremisesView } from './service.ts'
 
 export type ActivationDeps = DocumentsDeps
@@ -68,6 +68,9 @@ const gateView = (p: PremisesView, organizationId: string): Premises => ({
   picUserId: p.picUserId,
   sellingEnabled: p.sellingEnabled,
 })
+
+/** The named PIC as they are now (status, roles), for the gate; null when none is named. */
+const picOf = (t: TransactionSql, p: PremisesView) => (p.picUserId ? picFacts(t, p.picUserId) : Promise.resolve(null))
 
 /** Whether the caller is a credential verifier today (they may see and verify any premises' licence). */
 async function verifier(t: TransactionSql, c: Caller): Promise<boolean> {
@@ -108,6 +111,7 @@ function fixFor(code: ReadinessCode | null, p: PremisesView): ReadinessFix | nul
     case 'licence_expired':
       return 'renew_licence'
     case 'pic_not_named':
+    case 'pic_not_in_post':
       return 'name_pic'
     case 'pic_credential_missing':
       return p.picUserId ? 'verify_pic_credential' : 'name_pic'
@@ -125,8 +129,9 @@ export async function readiness(sql: Sql, c: Caller, premisesId: string, lang: L
     if (!canViewPremises(c.access, p.id) && !(await verifier(t, c))) throw new OrgError(403, 'not_permitted')
     const gate = gateView(p, c.organizationId)
     const creds = await credentialsAtPremises(t, p.id)
+    const pic = await picOf(t, p)
     const now = new Date()
-    const items = premisesActivationChecklist(gate, creds, now).map((i) => ({
+    const items = premisesActivationChecklist(gate, creds, pic, now).map((i) => ({
       key: i.key,
       ready: i.ready,
       code: i.code,
@@ -138,7 +143,7 @@ export async function readiness(sql: Sql, c: Caller, premisesId: string, lang: L
       ready: items.every((i) => i.ready) && p.status === 'Active',
       sellingEnabled: p.sellingEnabled,
       items,
-      sellingBlockers: sellingBlockers(gate, creds, now).map((code) => ({ code, message: errorMessage(code, lang) })),
+      sellingBlockers: sellingBlockers(gate, creds, pic, now).map((code) => ({ code, message: errorMessage(code, lang) })),
     }
   })
 }
@@ -259,7 +264,7 @@ export async function enableSelling(sql: Sql, c: Caller, premisesId: string, lan
   return locked(sql, c, premisesId, async (t, before) => {
     if (!canSwitchSelling(c.access, premisesId)) throw new OrgError(403, 'not_permitted')
     if (before.sellingEnabled) return before
-    const blockers = sellingBlockers(gateView(before, c.organizationId), await credentialsAtPremises(t, premisesId), new Date())
+    const blockers = sellingBlockers(gateView(before, c.organizationId), await credentialsAtPremises(t, premisesId), await picOf(t, before), new Date())
     if (blockers.length)
       throw new OrgError(409, 'premises_not_ready', { reasons: blockers.map((code) => ({ code, message: errorMessage(code, lang) })) })
     const [r] = await t.unsafe(`update premises set selling_enabled = true, selling_changed_by = $2 where id = $1 returning ${PREMISES_COLS}`, [premisesId, c.userId])

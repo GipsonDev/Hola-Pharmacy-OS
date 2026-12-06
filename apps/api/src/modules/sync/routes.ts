@@ -55,6 +55,9 @@ export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { 
         continue
       }
       const event = parsed.data
+      // Loaded for the terminal's premises: the event's own premises claim is checked, not trusted.
+      const premises = await caller.loadPremises(caller.terminalPremisesId)
+      const now = new Date()
       const { outcome, duplicate } = await processSaleEvent(
         event,
         {
@@ -63,11 +66,12 @@ export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { 
           terminalPremisesId: caller.terminalPremisesId,
           terminalEnrolledAt: caller.terminalEnrolledAt,
           syncedByUserId: caller.userId,
-          // Loaded for the terminal's premises: the event's own premises claim is checked, not trusted.
-          premises: await caller.loadPremises(caller.terminalPremisesId),
+          premises,
           credentials: await caller.loadCredentials(caller.terminalPremisesId),
+          // The named PIC as they are now: still Active and holding the PIC role there (review of Step 1.6).
+          pic: premises?.picUserId ? await caller.loadActor(premises.picUserId, now.toISOString()) : null,
           actor: await caller.loadActor(event.actorUserId, event.occurredAt),
-          now: new Date(),
+          now,
         },
         deps.store,
         deps.onDecide,

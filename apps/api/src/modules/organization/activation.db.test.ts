@@ -253,6 +253,29 @@ describe('Compliance Register', () => {
     expect((await call('POST', `${O}/obligations/${o.id}/complete`, { jar: jars.owner_b!, body: {} })).statusCode).toBe(404)
   })
 
+  it('the named PIC must stay in post: an ended PIC role or a suspension stops the gate and refuses switching on (reviews of Step 1.6)', async () => {
+    // a2: licence verified above, pic_a2 named, a valid Pharmacist credential at a2.
+    expect((await call('POST', `${P('a2')}/selling/enable`, { jar: jars.owner_a! })).statusCode).toBe(200)
+    expect(await readiness('owner_a', 'a2')).toMatchObject({ ready: true })
+
+    // The PIC role ended yesterday (the Owner's ending it, as the database records it).
+    await owner`update role_assignments set effective_to = app_business_day() - 1 where user_id = ${ids.user_pic_a2!}`
+    const r = await readiness('owner_a', 'a2')
+    expect(r.ready).toBe(false)
+    expect(r.items[1]).toMatchObject({ key: 'pic', code: 'pic_not_in_post', fix: 'name_pic' })
+    expect(await call('POST', `${P('a2')}/selling/disable`, { jar: jars.owner_a!, body: { reason: 'PIC left (demo)' } })).toMatchObject({ statusCode: 200 })
+    const refused = await call('POST', `${P('a2')}/selling/enable`, { jar: jars.owner_a! })
+    expect(refused.statusCode).toBe(409)
+    expect((refused.json() as { error: { reasons: Array<{ code: string }> } }).error.reasons.map((x) => x.code)).toEqual(['pic_not_in_post'])
+    await owner`update role_assignments set effective_to = null where user_id = ${ids.user_pic_a2!}`
+
+    // Suspended.
+    await owner`update users set status = 'Suspended' where id = ${ids.user_pic_a2!}`
+    expect(await blockers('a2')).toEqual(['pic_not_in_post'])
+    await owner`update users set status = 'Active' where id = ${ids.user_pic_a2!}`
+    expect(await blockers('a2')).toEqual([])
+  })
+
   it('every change is in the audit chain, which verifies', async () => {
     const actions = (await owner`select action from audit_events where organization_id = ${ids.org_a!}`).map((r) => r.action as string)
     for (const a of ['premises.licence_evidence_attached', 'premises.licence_verified', 'premises.pic_named', 'premises.selling_enabled', 'premises.licence_suspended', 'premises.licence_evidence_viewed', 'compliance_obligation.added', 'compliance_obligation.completed'])
