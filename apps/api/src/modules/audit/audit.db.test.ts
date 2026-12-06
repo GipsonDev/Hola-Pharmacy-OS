@@ -12,7 +12,7 @@ import { buildApp } from '../../app.ts'
 import { inMemorySyncStore } from '../sync/store.ts'
 import { createStaffLogin } from '../identity/service.ts'
 import { client, PW, type Jar } from '../../test-support/http.ts'
-import { auditKey, auditKeys, hmac } from './keys.ts'
+import { auditKey, auditKeys, DEVELOPMENT_AUDIT_KEY, developmentAuditKeys, hmac, loadAuditKeys } from './keys.ts'
 import { canonicalJson, verifyAuditChain, type ChainReport } from './service.ts'
 
 const url = process.env.DATABASE_URL
@@ -166,15 +166,15 @@ describe('export, verification and checkpoints', () => {
   })
 
   it('verification walks the chain and is recorded; a checkpoint records the head', async () => {
-    expect((await call('GET', '/v1/audit/verify', { jar: jars.gm_a1! })).statusCode).toBe(403)
-    const v = (await call('GET', '/v1/audit/verify', { jar: jars.owner_a! })).json() as ChainReport
+    expect((await call('POST', '/v1/audit/verify', { jar: jars.gm_a1! })).statusCode).toBe(403)
+    const v = (await call('POST', '/v1/audit/verify', { jar: jars.owner_a! })).json() as ChainReport
     expect(v).toMatchObject({ ok: true, checkpoints: 0 })
     expect((await call('POST', '/v1/audit/checkpoints', { jar: jars.gm_a1! })).statusCode).toBe(403)
     const cp = await call('POST', '/v1/audit/checkpoints', { jar: jars.owner_a! })
     expect(cp.statusCode).toBe(201)
     const { checkpoint } = cp.json() as { checkpoint: { position: number; hash: string } }
     expect(checkpoint.position).toBeGreaterThan(0)
-    const after = (await call('GET', '/v1/audit/verify', { jar: jars.owner_a! })).json() as ChainReport
+    const after = (await call('POST', '/v1/audit/verify', { jar: jars.owner_a! })).json() as ChainReport
     expect(after).toMatchObject({ ok: true, checkpoints: 1 })
     expect((await list('owner_a', '?action=audit.checkpoint_recorded')).events).toHaveLength(1)
     expect((await list('owner_a', '?action=audit.verified')).events).toHaveLength(2)
@@ -183,13 +183,13 @@ describe('export, verification and checkpoints', () => {
 
 describe('tampering by someone with database access but not the key (guide: superuser-inserted fake)', () => {
   /** Tampers inside a superuser transaction with triggers off, verifies, and rolls everything back. */
-  async function tampered(work: (t: TransactionSql) => Promise<unknown>): Promise<ChainReport> {
+  async function tampered(work: (t: TransactionSql) => Promise<unknown>, keys = auditKeys()): Promise<ChainReport> {
     let report: ChainReport | undefined
     await owner
       .begin(async (t: TransactionSql) => {
         await t`set local session_replication_role = replica`
         await work(t)
-        report = await verifyAuditChain(t, ids.org_a!)
+        report = await verifyAuditChain(t, ids.org_a!, keys)
         throw new Error('rollback')
       })
       .catch((e: Error) => {
@@ -259,5 +259,32 @@ describe('tampering by someone with database access but not the key (guide: supe
   it('a checkpoint that does not match the chain is reported', async () => {
     const report = await tampered((t) => t`insert into audit_checkpoints (organization_id, chain_position, record_hash) values (${ids.org_a!}, 1, ${'f'.repeat(64)})`)
     expect(report).toMatchObject({ ok: false, reason: 'checkpoint_mismatch', brokenAt: 1 })
+  })
+
+  it('the whole chain rewritten as plain SHA-256, checkpoints removed, is still reported (security review of Step 1.7)', async () => {
+    const plainChain = async (t: TransactionSql) => {
+      await t`delete from audit_checkpoints where organization_id = ${ids.org_a!}`
+      await t`delete from audit_events where organization_id = ${ids.org_a!}`
+      let previous = '0'.repeat(64)
+      for (const position of [1, 2]) {
+        const f = fakeFields(position, previous, '2026-12-06T08:00:00.000Z')
+        const hash = createHash('sha256').update(canonicalJson(f)).digest('hex')
+        await insertFake(t, f, hash, 'sha256')
+        previous = hash
+      }
+    }
+    expect(await tampered(plainChain)).toMatchObject({ ok: false, reason: 'downgrade', brokenAt: 1 })
+    // Only a development database holding records from before 0017 may accept plain records.
+    expect(await tampered(plainChain, developmentAuditKeys(true))).toMatchObject({ ok: true, length: 2 })
+  })
+})
+
+describe('keys (security review of Step 1.7)', () => {
+  it('production refuses a missing key, the development key and legacy plain records', () => {
+    expect(() => loadAuditKeys(true, {})).toThrow(/AUDIT_HMAC_KEY is not set/)
+    expect(() => loadAuditKeys(true, { AUDIT_HMAC_KEY: DEVELOPMENT_AUDIT_KEY })).toThrow(/development key/)
+    expect(() => loadAuditKeys(true, { AUDIT_HMAC_KEY: 'x'.repeat(40), AUDIT_ALLOW_PLAIN_SHA256: 'true' })).toThrow(/development databases only/)
+    expect(loadAuditKeys(true, { AUDIT_HMAC_KEY: 'x'.repeat(40) })).toMatchObject({ allowPlainSha256: false })
+    expect(loadAuditKeys(false, {})).toMatchObject({ allowPlainSha256: false })
   })
 })

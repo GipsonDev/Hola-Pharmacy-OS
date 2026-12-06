@@ -5,7 +5,7 @@ import { postgresSyncStore } from './modules/sync/repository.ts'
 import { syncCallerFromRequest } from './modules/sync/caller.ts'
 import { parseTerminalKeys } from './modules/terminals/tokens.ts'
 import { localDocumentStore } from './modules/documents/store.ts'
-import { loadAuditKeys } from './modules/audit/keys.ts'
+import { loadAuditKeys, usesDevelopmentKey } from './modules/audit/keys.ts'
 
 try {
   process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url))) // local development
@@ -38,7 +38,7 @@ const auditKeys = loadAuditKeys(production)
 
 const app = buildApp({
   trustProxy,
-  ...(auditKeys ? { auditKeys } : {}),
+  auditKeys,
   documents: localDocumentStore(documentsDir),
   // Terminal token keys "kid:base64url-secret,…": the first signs, all verify (rotation, ADR 0004).
   terminals: { keys: parseTerminalKeys(required('TERMINAL_JWT_KEYS')) },
@@ -58,6 +58,12 @@ const app = buildApp({
     },
   },
 })
+
+// NODE_ENV alone decides production: say so loudly when the public development key signs records for a
+// database that is not on this machine (security review of Step 1.7).
+const dbHost = new URL(required('API_DATABASE_URL')).hostname
+if (usesDevelopmentKey(auditKeys) && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(dbHost))
+  app.log.warn({ dbHost }, 'Audit records are signed with the DEVELOPMENT key against a non-local database: set AUDIT_HMAC_KEY (and NODE_ENV=production in production)')
 
 app.addHook('onClose', async () => client.end())
 const port = Number(process.env.API_PORT ?? 3001)

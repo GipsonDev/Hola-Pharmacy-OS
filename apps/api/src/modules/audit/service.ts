@@ -8,7 +8,8 @@
  * database does not hold (keys.ts): someone who can write to the database but lacks the key cannot
  * rewrite the chain and recompute it. Before/after states are stored as keyed hashes only, so a state
  * with few possible values cannot be confirmed by guessing. Records written before Step 1.7 keep plain
- * SHA-256 (hash_key_id 'sha256'); a plain record after a keyed one is a break (a downgrade).
+ * SHA-256 (hash_key_id 'sha256'). Those need no secret, so the verifier treats any plain record as a
+ * break (a downgrade) unless legacy records are allowed, which only a development database may do (keys.ts).
  *
  * Records are appended in the SAME transaction as the change they describe, under a per-organization
  * lock, so the chain has one order. Checkpoints record the head at a moment: a later chain that is
@@ -158,7 +159,7 @@ export type BreakReason =
   | 'link'
   /** The record's content does not match its hash (it was edited, or forged without the key). */
   | 'hash'
-  /** A plain-SHA-256 record after a keyed one. */
+  /** A plain-SHA-256 record: after a keyed one, or anywhere unless legacy records are allowed (development). */
   | 'downgrade'
   /** Signed with a key this server does not have. */
   | 'unknown_key'
@@ -223,7 +224,9 @@ export async function verifyAuditChain(tx: TransactionSql, organizationId: strin
       }
       let computed: string
       if (r.hash_key_id === PLAIN_SHA256) {
-        if (keyedFrom !== null) return fail(position, 'downgrade')
+        // A plain record needs no secret: a whole chain of them could be rewritten. Only a development
+        // database with records from before 0017 may allow them, and never after a keyed one.
+        if (keyedFrom !== null || !keys.allowPlainSha256) return fail(position, 'downgrade')
         computed = plainHash(plain)
       } else {
         const key = keys.all.get(r.hash_key_id as string)

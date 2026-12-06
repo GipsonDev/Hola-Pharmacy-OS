@@ -133,8 +133,9 @@ export function auditRoutes(sql: Sql): FastifyPluginAsync {
       }
     })
 
-    // Walks the whole chain; the result is recorded.
-    app.get('/verify', async (req, reply) => {
+    // Walks the whole chain and records the result: a POST, so a link, prefetch or crawler never runs it
+    // (and the origin guard applies).
+    app.post('/verify', async (req, reply) => {
       try {
         const c = callerOf(req)
         managed(c)

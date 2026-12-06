@@ -12,7 +12,7 @@
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createDb, withTenant } from '@hola/db'
-import { configureAuditKeys, loadAuditKeys } from './modules/audit/keys.ts'
+import { configureAuditKeys, loadAuditKeys, usesDevelopmentKey } from './modules/audit/keys.ts'
 import { recordCheckpoint, verifyAuditChain, type ChainReport } from './modules/audit/service.ts'
 
 try {
@@ -28,8 +28,9 @@ if (!url) {
   process.exit(2)
 }
 const keys = loadAuditKeys(process.env.NODE_ENV === 'production')
-if (keys) configureAuditKeys(keys)
-else console.warn('AUDIT_HMAC_KEY is not set: verifying with the development key')
+configureAuditKeys(keys)
+if (usesDevelopmentKey(keys)) console.warn('AUDIT_HMAC_KEY is not set: verifying with the development key')
+if (keys.allowPlainSha256) console.warn('AUDIT_ALLOW_PLAIN_SHA256=true: records from before migration 0017 are accepted (development only)')
 
 const { client } = createDb(url, { max: 1 })
 let broken = 0

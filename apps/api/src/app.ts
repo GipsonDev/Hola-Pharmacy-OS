@@ -10,7 +10,7 @@ import { peopleRoutes } from './modules/people/routes.ts'
 import { credentialsRoutes } from './modules/credentials/routes.ts'
 import type { DocumentStore } from './modules/documents/store.ts'
 import { auditRoutes } from './modules/audit/routes.ts'
-import { configureAuditKeys, type AuditKeys } from './modules/audit/keys.ts'
+import { configureAuditKeys, developmentAuditKeys, type AuditKeys } from './modules/audit/keys.ts'
 
 /**
  * Modular monolith: one Fastify plugin per spec domain under src/modules/<domain>.
@@ -49,7 +49,8 @@ declare module 'fastify' {
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
-  if (deps.auditKeys) configureAuditKeys(deps.auditKeys)
+  // Every app sets its own keys: one built without keys never inherits another's (security review of Step 1.7).
+  configureAuditKeys(deps.auditKeys ?? developmentAuditKeys())
   const hops = deps.trustProxy ?? 0
   const app = Fastify({
     // Trust exactly `hops` proxies (0: use the socket address). Never `true`: that trusts any client header.

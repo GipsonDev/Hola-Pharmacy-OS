@@ -61,6 +61,9 @@ describe('audit log in the database (0017)', () => {
       return t`insert into audit_checkpoints (organization_id, chain_position, record_hash) values (${ids.org_a!}, 1, ${'b'.repeat(64)})`
     })
     expect(String(wrongHash)).toMatch(/existing audit record/)
+    // 0018: an empty chain's checkpoint holds the genesis hash.
+    const meaningless = await asApiRolledBack((t) => t`insert into audit_checkpoints (organization_id, chain_position, record_hash) values (${ids.org_a!}, 0, ${'c'.repeat(64)})`)
+    expect(String(meaningless)).toMatch(/genesis hash/)
     const changed = await asApiRolledBack(async (t) => {
       await record(t)
       await t`insert into audit_checkpoints (organization_id, chain_position, record_hash) values (${ids.org_a!}, 1, ${'a'.repeat(64)})`
