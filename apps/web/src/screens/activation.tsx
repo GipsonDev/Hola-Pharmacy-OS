@@ -2,6 +2,7 @@ import { canAttachLicenceEvidence, canNamePic, canSwitchSelling, picCandidates, 
 import { useQuery } from '@tanstack/react-query'
 import { CircleAlert, CircleCheck, Download, Upload } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { evidenceProblem, EvidenceInput } from '../components/evidence.tsx'
 import { ErrorAlert, onSubmit, ReasonForm, Section, useChange } from '../components/section.tsx'
 import { Badge } from '../components/ui/badge.tsx'
 import { Alert } from '../components/ui/card.tsx'
@@ -15,8 +16,6 @@ import { access, useMe } from '../lib/premises.tsx'
 
 type ItemKey = Readiness['items'][number]['key']
 type SeenLicence = { licenceNumber: string; licenceExpiry: string; evidenceDocumentId: string }
-const EVIDENCE_TYPES = ['application/pdf', 'image/jpeg', 'image/png']
-const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024
 
 function Item({ ready, label, problem, children }: { ready: boolean; label: string; problem: string | null; children?: ReactNode }) {
   return (
@@ -125,30 +124,19 @@ function LicencePanel({ premises, verifier, picHere }: { premises: Premises; ver
           className="grid gap-2"
           onSubmit={onSubmit(() => {
             if (!file) return
-            // Checked here only to save sending a file the API would refuse; the API checks the bytes.
-            const problem = !EVIDENCE_TYPES.includes(file.type) ? 'unsupported_document_type' : file.size > MAX_EVIDENCE_BYTES ? 'document_too_large' : null
+            const problem = evidenceProblem(file)
             setFileProblem(problem)
             if (!problem) upload.mutate(file)
           })}
         >
           {fileProblem ? <Alert>{labels.error(new ApiError(400, fileProblem, ''))}</Alert> : null}
-          <div className="grid gap-1">
-            <label htmlFor="licence-evidence-file" className="font-medium">
-              {t('activation.upload')}
-            </label>
-            <input
-              id="licence-evidence-file"
-              type="file"
-              accept="application/pdf,image/jpeg,image/png"
-              aria-describedby="licence-evidence-hint"
-              className="text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1.5"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-            <span id="licence-evidence-hint" className="text-xs text-muted-foreground">
-              {t('activation.uploadHint')}
-            </span>
-            {premises.licenceStatus === 'Verified' ? <span className="text-xs text-[#b75000]">{t('activation.uploadReverify')}</span> : null}
-          </div>
+          <EvidenceInput
+            id="licence-evidence"
+            label={t('activation.upload')}
+            hint={t('activation.uploadHint')}
+            onFile={setFile}
+            note={premises.licenceStatus === 'Verified' ? <span className="text-xs text-[#b75000]">{t('activation.uploadReverify')}</span> : null}
+          />
           <div>
             <Button size="sm" type="submit" variant="outline" disabled={!file || upload.isPending}>
               <Upload aria-hidden />

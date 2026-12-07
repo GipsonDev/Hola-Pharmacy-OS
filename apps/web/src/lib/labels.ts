@@ -1,5 +1,7 @@
 import {
   APP_ROLE_LABELS,
+  CREDENTIAL_DESIGNATION_LABELS,
+  CREDENTIAL_STATUS_LABELS,
   ERROR_MESSAGES,
   LICENCE_STATUS_LABELS,
   LOCATION_KIND_LABELS,
@@ -7,6 +9,8 @@ import {
   PREMISES_CATEGORY_LABELS,
   READINESS_MESSAGES,
   type AppRole,
+  type CredentialDesignation,
+  type CredentialStatus,
   type Label,
   type LicenceStatus,
   type LocationKind,
@@ -31,6 +35,8 @@ export function useLabels() {
     locationKind: (k: LocationKind) => pick(LOCATION_KIND_LABELS[k], k),
     obligationKind: (k: ObligationKind) => pick(OBLIGATION_KIND_LABELS[k], k),
     role: (r: AppRole) => pick(APP_ROLE_LABELS[r], r),
+    designation: (d: CredentialDesignation) => pick(CREDENTIAL_DESIGNATION_LABELS[d], d),
+    credentialStatus: (s: CredentialStatus) => pick(CREDENTIAL_STATUS_LABELS[s], s),
     readiness: (code: string) => pick(READINESS_MESSAGES[code], code),
     error: (e: unknown) => errorText(e, lng),
   }

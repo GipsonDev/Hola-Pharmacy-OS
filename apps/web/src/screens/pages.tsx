@@ -3,7 +3,9 @@ import type { ReactNode } from 'react'
 import { Card, CardContent } from '../components/ui/card.tsx'
 import { useT } from '../i18n/index.ts'
 import { access, useMe, usePremises } from '../lib/premises.tsx'
+import { CredentialsSection } from './credentials.tsx'
 import { OrganizationSetup } from './organization.tsx'
+import { PeopleList, PersonDetail } from './people.tsx'
 import { PremisesDetail, PremisesList } from './premises.tsx'
 
 function PageTitle({ title, intro }: { title: string; intro: string }) {
@@ -26,15 +28,19 @@ function Allowed({ section, children }: { section: BackOfficeSection; children: 
 export function HomePage() {
   const t = useT()
   const me = useMe()
-  const { selected } = usePremises()
+  const { selected, options } = usePremises()
   return (
     <>
       <PageTitle title={t('pages.home.title')} intro={t('pages.home.intro', { name: me.user.name })} />
-      <Card>
-        <CardContent className="text-sm">
-          {selected ? t('pages.home.premises', { premises: `${selected.code} · ${selected.name}` }) : t('pages.home.noPremises')}
-        </CardContent>
-      </Card>
+      <div className="grid gap-5">
+        <Card>
+          <CardContent className="text-sm">
+            {selected ? t('pages.home.premises', { premises: `${selected.code} · ${selected.name}` }) : t('pages.home.noPremises')}
+          </CardContent>
+        </Card>
+        {/* Your own credentials: you record them and renew them; someone else verifies them. */}
+        {options.length ? <CredentialsSection userId={me.user.id} holderName={me.user.name} title={t('credentials.mine')} /> : null}
+      </div>
     </>
   )
 }
@@ -75,7 +81,12 @@ export const PremisesDetailPage = ({ premisesId }: { premisesId: string }) => (
 )
 export const PeoplePage = () => (
   <Page section="people">
-    <Soon />
+    <PeopleList />
+  </Page>
+)
+export const PersonPage = ({ userId }: { userId: string }) => (
+  <Page section="people">
+    <PersonDetail userId={userId} />
   </Page>
 )
 export const AuditPage = () => (

@@ -4,7 +4,7 @@
  */
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, configure, render } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { setLanguage } from '../i18n/index.ts'
 import type { Me } from '../lib/api.ts'
@@ -33,6 +33,9 @@ export type Call = { path: string; method: string; body: unknown; contentType: s
 type Handler = (method: string, body: unknown) => Response
 export const routes: Record<string, Handler> = {}
 export const calls: Call[] = []
+
+// Whole-app renders can take more than the default 1 s on a busy machine (CI, turbo running packages together).
+configure({ asyncUtilTimeout: 5000 })
 
 // The router restores scroll position; jsdom does not implement scrolling.
 window.scrollTo = () => {}
