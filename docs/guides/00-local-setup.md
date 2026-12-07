@@ -81,9 +81,22 @@ pnpm db:migrate
 pnpm db:roles   # reads DATABASE_URL (owner) and API_DATABASE_URL (API login) from .env
 ```
 
-Then fill the sign-in settings in `.env` (see `.env.example`): `BETTER_AUTH_SECRET` (at least 32 random characters, never committed), `BETTER_AUTH_URL` and `AUTH_TRUSTED_ORIGINS`. The API refuses to start without `API_DATABASE_URL` and `BETTER_AUTH_SECRET`.
+Then fill the sign-in settings in `.env` (see `.env.example`): `BETTER_AUTH_SECRET` (at least 32 random characters, never committed), `BETTER_AUTH_URL` and `AUTH_TRUSTED_ORIGINS`. The API refuses to start without `API_DATABASE_URL`, `BETTER_AUTH_SECRET` and `TERMINAL_JWT_KEYS`.
 
-Before creating staff logins, give the organization a login code (2–12 lowercase letters or digits, e.g. `hola`): logins are `<login code>.<staff number>`, so staff numbers only need to be unique within the organization. Setting it is a database-owner step (the API cannot change it), and it can never change afterwards, so choose it carefully: `update organizations set login_code = 'hola' where id = '<organization id>';` run as the owner.
+**The first Owner.** Create the organization and its first Owner with one command (reads `.env`; the password is asked for at a hidden prompt):
+
+```bash
+pnpm --filter @hola/api create-owner --organization "Hola Pharmacy" --login-code hola --name "<Owner's name>" --staff-number owner01
+```
+
+Then open http://localhost:5173 and sign in as `hola.owner01`: you choose your own password, then set up two-step verification. Everyone else is added from the People screens. The command refuses an organization that already has an Owner with a login; if it stops before the login is created, run it again with the same organization, login code and name (only while the organization is untouched since).
+
+Whoever runs the command knows the first password until the Owner changes it. In production:
+- The Owner signs in straight away, in person, chooses their own password and scans the two-step code with their own phone.
+- Run it on a trusted administration host with `NODE_ENV=production`, `DATABASE_URL` from the secret store and the production `AUDIT_HMAC_KEY` (production also checks the password against known breaches).
+- Then run `pnpm --filter @hola/api audit:verify --org <organization id>` and keep the printed chain head outside the database.
+
+The login code (2–12 lowercase letters or digits) begins every login of the organization (`<login code>.<staff number>`), so staff numbers only need to be unique within it. It can never change afterwards, so choose it carefully.
 
 **Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):
 
