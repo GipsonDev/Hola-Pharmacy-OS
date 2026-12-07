@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Card, CardContent } from '../components/ui/card.tsx'
 import { useT } from '../i18n/index.ts'
 import { access, useMe, usePremises } from '../lib/premises.tsx'
+import { AuditLog } from './audit.tsx'
 import { CredentialsSection } from './credentials.tsx'
 import { OrganizationSetup } from './organization.tsx'
 import { PeopleList, PersonDetail } from './people.tsx'
@@ -55,15 +56,6 @@ function Page({ section, children }: { section: Exclude<BackOfficeSection, 'home
   )
 }
 
-function Soon() {
-  const t = useT()
-  return (
-    <Card>
-      <CardContent className="text-sm text-muted-foreground">{t('pages.soon')}</CardContent>
-    </Card>
-  )
-}
-
 export const OrganizationPage = () => (
   <Page section="organization">
     <OrganizationSetup />
@@ -91,7 +83,7 @@ export const PersonPage = ({ userId }: { userId: string }) => (
 )
 export const AuditPage = () => (
   <Page section="audit">
-    <Soon />
+    <AuditLog />
   </Page>
 )
 
