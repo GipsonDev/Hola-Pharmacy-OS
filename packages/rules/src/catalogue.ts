@@ -121,7 +121,7 @@ export function detailsEditable(lifecycle: ProductLifecycle, actor: CatalogueAct
  * suspension was made by a pharmacist, so only a pharmacist lifts it (a professional control the Owner
  * cannot override, spec §5). demo: fictional seed data, never approved or sold (migration 0019).
  */
-export function lifecycleMoves(from: ProductLifecycle, actor: CatalogueActor, ctx: { suspendedByApprover: boolean; demo?: boolean }): ProductLifecycle[] {
+export function lifecycleMoves(from: ProductLifecycle, actor: CatalogueActor, ctx: { suspendedByApprover: boolean; demo: boolean }): ProductLifecycle[] {
   const stop = actor.owner || actor.approver
   switch (from) {
     case 'Draft':

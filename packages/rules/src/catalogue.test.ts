@@ -142,7 +142,7 @@ describe('lifecycle moves (spec §6.5; decided 7 Dec 2026)', () => {
   const APPROVER: CatalogueActor = { edit: true, approver: true, owner: false }
   const BOTH: CatalogueActor = { edit: true, approver: true, owner: true }
   const READER: CatalogueActor = { edit: false, approver: false, owner: false }
-  const moves = (from: ProductLifecycle, a: CatalogueActor, suspendedByApprover = false) => lifecycleMoves(from, a, { suspendedByApprover })
+  const moves = (from: ProductLifecycle, a: CatalogueActor, suspendedByApprover = false) => lifecycleMoves(from, a, { suspendedByApprover, demo: false })
 
   it('one pharmacist reviews and approves, as two steps; the Owner cannot', () => {
     expect(moves('Draft', APPROVER)).toEqual(['Reviewed', 'Withdrawn'])
