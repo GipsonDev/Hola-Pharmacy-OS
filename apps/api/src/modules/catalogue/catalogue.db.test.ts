@@ -199,11 +199,12 @@ describe('lifecycle (spec §6.5; decided 7 Dec 2026)', () => {
     // The Owner edits after the review: the clinical change sends it back to Draft.
     expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { strength: '1 g' } })).json()).toMatchObject({ lifecycle: 'Draft', reviewedBy: null })
     expect((await move('pharm_a', p.id, 'Approved', { revision: seen })).statusCode).toBe(409)
-    // A non-clinical edit keeps the review but moves the revision on.
+    // An edit that changes nothing keeps the review and the revision; any real edit, even to storage, sends it back to Draft.
     await move('pharm_a', p.id, 'Reviewed')
     const r = (await get(p.id)).revision
-    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { manufacturer: 'Demo Pharma Ltd' } })).json()).toMatchObject({ lifecycle: 'Reviewed' })
-    expect((await move('pharm_a', p.id, 'Approved', { revision: r })).json()).toMatchObject({ error: { code: 'product_changed' } })
+    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { strength: '1 g' } })).json()).toMatchObject({ lifecycle: 'Reviewed', revision: r })
+    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { storage: 'Below 30 °C' } })).json()).toMatchObject({ lifecycle: 'Draft', reviewedBy: null })
+    expect((await move('pharm_a', p.id, 'Approved', { revision: r })).statusCode).toBe(409)
   })
 
   it('only the Owner makes an Approved product Active', async () => {
@@ -236,14 +237,20 @@ describe('lifecycle (spec §6.5; decided 7 Dec 2026)', () => {
 })
 
 describe('changes after approval (decided 7 Dec 2026)', () => {
-  it('clinical details and pack factors are frozen; label, GTIN, storage and brand still change', async () => {
+  it('clinical and regulatory details and pack factors are frozen; only a pharmacist changes a label, GTIN, storage or brand', async () => {
     const p = await approved()
-    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { strength: '1 g' } })).json()).toMatchObject({ error: { code: 'product_frozen' } })
+    for (const frozen of [{ strength: '1 g' }, { registrationReference: 'TMDA/DEMO/9' }, { manufacturer: 'Other Ltd' }, { category: 'Cosmetic' }]) {
+      expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.pharm_a!, body: frozen })).json()).toMatchObject({ error: { code: 'product_frozen' } })
+    }
     const box = p.packs.find((k) => k.code === 'BOX')!
     expect((await call('PATCH', `${P}/${p.id}/packs/${box.id}`, { jar: jars.pharm_a!, body: { factor: 50 } })).json()).toMatchObject({ error: { code: 'product_frozen' } })
-    const ok = await call('PATCH', `${P}/${p.id}/packs/${box.id}`, { jar: jars.owner_a!, body: { label: 'Box (10 × 10)', gtin: '4006381333931' } })
+    expect((await get(p.id)).allowed.edit).toBe(false)
+    expect((await call('PATCH', `${P}/${p.id}/packs/${box.id}`, { jar: jars.owner_a!, body: { gtin: '4006381333931' } })).statusCode).toBe(403)
+    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { storage: 'Below 25 °C' } })).statusCode).toBe(403)
+    expect((await call('POST', `${P}/${p.id}/packs/${box.id}/retire`, { jar: jars.owner_a!, body: { reason: 'Owner tidy-up (demo)' } })).statusCode).toBe(403)
+    const ok = await call('PATCH', `${P}/${p.id}/packs/${box.id}`, { jar: jars.pharm_a!, body: { label: 'Box (10 × 10)', gtin: '4006381333931' } })
     expect(ok.json()).toMatchObject({ lifecycle: 'Approved' })
-    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { brandName: 'Demo brand', storage: 'Below 25 °C' } })).statusCode).toBe(200)
+    expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.pharm_a!, body: { brandName: 'Demo brand', storage: 'Below 25 °C' } })).statusCode).toBe(200)
   })
 
   it('only a pharmacist adds a pack to an approved product, and the hierarchy must stay whole', async () => {
@@ -259,14 +266,19 @@ describe('changes after approval (decided 7 Dec 2026)', () => {
     const p = await approved()
     const tab = p.packs.find((k) => k.code === 'TAB')!
     const box = p.packs.find((k) => k.code === 'BOX')!
-    expect((await call('POST', `${P}/${p.id}/packs/${tab.id}/retire`, { jar: jars.owner_a!, body: { reason: 'Not sold singly' } })).json()).toMatchObject({ error: { code: 'pack_base_missing' } })
-    expect((await call('POST', `${P}/${p.id}/packs/${box.id}/retire`, { jar: jars.owner_a!, body: {} })).statusCode).toBe(400)
-    const retired = (await call('POST', `${P}/${p.id}/packs/${box.id}/retire`, { jar: jars.owner_a!, body: { reason: 'Supplier changed the box (demo)' } })).json() as Product
+    expect((await call('POST', `${P}/${p.id}/packs/${tab.id}/retire`, { jar: jars.pharm_a!, body: { reason: 'Not sold singly' } })).json()).toMatchObject({ error: { code: 'pack_base_missing' } })
+    expect((await call('POST', `${P}/${p.id}/packs/${box.id}/retire`, { jar: jars.pharm_a!, body: {} })).statusCode).toBe(400)
+    const retired = (await call('POST', `${P}/${p.id}/packs/${box.id}/retire`, { jar: jars.pharm_a!, body: { reason: 'Supplier changed the box (demo)' } })).json() as Product
     expect(retired.packs.find((k) => k.id === box.id)!.retiredOn).not.toBeNull()
     const again = (await call('POST', `${P}/${p.id}/packs`, { jar: jars.pharm_a!, body: { code: 'BOX', label: 'Box of 5 strips', factor: 50 } })).json() as Product
     const newBox = again.packs.find((k) => k.code === 'BOX' && k.retiredOn === null)!
     expect(newBox.internalCode).toBe(`${box.internalCode}-2`)
-    expect((await call('PATCH', `${P}/${p.id}/packs/${box.id}`, { jar: jars.owner_a!, body: { label: 'x' } })).json()).toMatchObject({ error: { code: 'pack_retired' } })
+    expect((await call('PATCH', `${P}/${p.id}/packs/${box.id}`, { jar: jars.pharm_a!, body: { label: 'x' } })).json()).toMatchObject({ error: { code: 'pack_retired' } })
+    // A new pack coded BOX-2 must not collide with the internal code the re-added BOX already holds (…-BOX-2).
+    const res = await call('POST', `${P}/${p.id}/packs`, { jar: jars.pharm_a!, body: { code: 'BOX-2', label: 'Hospital box', factor: 200 } })
+    expect(res.statusCode).toBe(201)
+    const codes = (res.json() as Product).packs.map((k) => k.internalCode)
+    expect(new Set(codes).size).toBe(codes.length)
   })
 })
 
@@ -280,6 +292,14 @@ describe('demo seed (Step 2.1)', () => {
     expect(p.packs.every((k) => k.gtin === null)).toBe(true)
     expect(await seedDemoCatalogue(owner, { loginCode: 'ka' + run })).toEqual({ productId: first.productId, created: false })
     await expect(seedDemoCatalogue(owner, { loginCode: 'nobody' + run })).rejects.toThrow(/No organization/)
+  })
+
+  it('a demo product is never approved, so it is never sold', async () => {
+    const seeded = await seedDemoCatalogue(owner, { loginCode: 'ka' + run })
+    expect((await move('pharm_a', seeded.productId, 'Reviewed')).statusCode).toBe(200)
+    expect((await get(seeded.productId, 'pharm_a')).allowed.moves).toEqual(['Draft', 'Withdrawn'])
+    expect((await move('pharm_a', seeded.productId, 'Approved')).json()).toMatchObject({ error: { code: 'lifecycle_move_not_allowed' } })
+    expect((await move('pharm_a', seeded.productId, 'Draft', { reason: 'Demo stays in Draft' })).statusCode).toBe(200)
   })
 })
 
@@ -295,6 +315,7 @@ describe('audit (AC-27)', () => {
         'catalogue.product_approved',
         'catalogue.product_created',
         'catalogue.product_reactivated',
+        'catalogue.product_returned_to_draft',
         'catalogue.product_reviewed',
         'catalogue.product_suspended',
         'catalogue.product_updated',

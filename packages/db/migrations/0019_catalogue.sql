@@ -5,9 +5,12 @@
 --   recorded steps; only the Owner makes an Approved product Active; the Owner or a pharmacist suspends or
 --   withdraws. Who may move a product is a rule in packages/rules (lifecycleMoves), checked by the API; the
 --   database guarantees the shape: allowed moves only, who reviewed / approved / suspended, set times.
--- * From Approved on, a product's clinical identity (generic name, strength, dosage form, route, base unit)
---   is frozen, and so is every pack factor: retire the pack and add a new one. Withdrawn is final.
--- * Editing a Reviewed product's clinical details or packs sends it back to Draft: what is approved is
+-- * From Approved on, a product's clinical and registration identity (generic name, strength, dosage form,
+--   route, base unit, registration reference, manufacturer, category; the last three added by the compliance
+--   review) is frozen, and so is every pack factor: retire the pack and add a new one. Withdrawn is final.
+--   After approval only a pharmacist edits the rest (brand, storage, pack labels, GTINs): an API rule.
+-- * Demo products (seed data) never get past Reviewed: they are never approved or sold.
+-- * Any change to a Reviewed product (its details or packs) sends it back to Draft: what is approved is
 --   exactly what was reviewed. Every change bumps `revision`, so a pharmacist's review or approval applies
 --   only to the revision they looked at (the API compares it).
 -- * GTINs are kept exactly as supplied (digits, GTIN-8/12/13/14; the check digit is a rule in
@@ -61,6 +64,7 @@ set search_path = pg_catalog, public
 as $$
 declare
   clinical_changed boolean;
+  detail_changed boolean;
   api boolean := public.app_current_org() is not null;
 begin
   if new.created_by is not null and (tg_op = 'INSERT' or new.created_by is distinct from old.created_by) and not exists (
@@ -93,12 +97,14 @@ begin
 
   clinical_changed := new.generic_name is distinct from old.generic_name or new.strength is distinct from old.strength
     or new.dosage_form is distinct from old.dosage_form or new.route is distinct from old.route
-    or new.base_unit is distinct from old.base_unit;
+    or new.base_unit is distinct from old.base_unit or new.registration_reference is distinct from old.registration_reference
+    or new.manufacturer is distinct from old.manufacturer or new.category is distinct from old.category;
+  detail_changed := clinical_changed or new.brand_name is distinct from old.brand_name or new.storage is distinct from old.storage;
   if clinical_changed and old.lifecycle not in ('Draft', 'Reviewed') then
     raise exception 'An approved product''s clinical details are frozen' using errcode = 'check_violation';
   end if;
-  -- What is approved is what was reviewed: a clinical edit sends a Reviewed product back to Draft.
-  if clinical_changed and old.lifecycle = 'Reviewed' and new.lifecycle = 'Reviewed' then
+  -- What is approved is what was reviewed: any edit sends a Reviewed product back to Draft.
+  if detail_changed and old.lifecycle = 'Reviewed' and new.lifecycle = 'Reviewed' then
     new.lifecycle := 'Draft';
   end if;
 
@@ -110,6 +116,9 @@ begin
          ('Draft', 'Withdrawn'), ('Reviewed', 'Withdrawn'), ('Approved', 'Withdrawn'), ('Active', 'Withdrawn'), ('Suspended', 'Withdrawn')) then
       raise exception 'A product cannot move from % to %', old.lifecycle, new.lifecycle using errcode = 'check_violation';
     end if;
+  end if;
+  if new.demo and new.lifecycle in ('Approved', 'Active', 'Suspended') then
+    raise exception 'A demo product is never approved or sold' using errcode = 'check_violation';
   end if;
   if new.lifecycle = 'Reviewed' and old.lifecycle = 'Draft' then
     if new.reviewed_by is null then raise exception 'A review names its reviewer' using errcode = 'check_violation'; end if;
@@ -227,7 +236,7 @@ create trigger product_packs_checks before insert or update on product_packs
   for each row execute function product_pack_checks();
 
 -- Any pack change touches its product: the revision moves on, and a Reviewed product goes back to Draft
--- when the packs that were reviewed change (an added pack, a changed factor, a retirement).
+-- when the packs that were reviewed change in any way (added, retired, a new factor, label or GTIN).
 create function product_pack_touch() returns trigger
 language plpgsql
 set search_path = pg_catalog, public
@@ -235,7 +244,8 @@ as $$
 begin
   update public.master_products
      set lifecycle = case
-           when lifecycle = 'Reviewed' and (tg_op = 'INSERT' or new.factor is distinct from old.factor or new.retired_on is distinct from old.retired_on)
+           when lifecycle = 'Reviewed' and (tg_op = 'INSERT' or new.factor is distinct from old.factor or new.retired_on is distinct from old.retired_on
+                or new.label is distinct from old.label or new.gtin is distinct from old.gtin)
            then 'Draft' else lifecycle end,
          updated_at = clock_timestamp()
    where id = new.product_id;

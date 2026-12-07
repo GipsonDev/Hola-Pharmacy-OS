@@ -102,6 +102,8 @@ Whoever runs the command knows the first password until the Owner changes it. In
 pnpm --filter @hola/api seed:demo-catalogue --login-code hola
 ```
 
+The seed's audit record is written under the Owner's id with correlation `setup:seed-demo-catalogue`, so the history shows it as a setup action, not something the Owner did in the app. A demo product can be reviewed but never approved or sold.
+
 The login code (2–12 lowercase letters or digits) begins every login of the organization (`<login code>.<staff number>`), so staff numbers only need to be unique within it. It can never change afterwards, so choose it carefully.
 
 **Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):

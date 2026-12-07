@@ -95,25 +95,39 @@ export function catalogueRights(staff: StaffAccess, credentials: ReadonlyArray<C
   return { edit: owner || approver, approver, owner }
 }
 
-/** Fields that identify the medicine: editable only before approval (decided 7 Dec 2026). */
-export const CLINICAL_FIELDS = ['genericName', 'strength', 'dosageForm', 'route', 'baseUnit'] as const
+/**
+ * Fields that identify the medicine and its registration: editable only before approval (decided 7 Dec 2026;
+ * registration reference, manufacturer and category added by the compliance review of Step 2.1: a TMDA
+ * registration belongs to one product from one manufacturer, and the category decides rule-version control).
+ */
+export const CLINICAL_FIELDS = ['genericName', 'strength', 'dosageForm', 'route', 'baseUnit', 'registrationReference', 'manufacturer', 'category'] as const
 
 export function clinicalDetailsEditable(lifecycle: ProductLifecycle): boolean {
   return lifecycle === 'Draft' || lifecycle === 'Reviewed'
 }
 
 /**
+ * Who edits the other details (brand, storage, pack labels and GTINs): before approval, the Owner or a
+ * pharmacist; from Approved on, only a pharmacist, since a label or barcode decides what is received and sold
+ * (compliance review of Step 2.1). A withdrawn product changes no more.
+ */
+export function detailsEditable(lifecycle: ProductLifecycle, actor: CatalogueActor): boolean {
+  if (lifecycle === 'Withdrawn') return false
+  return clinicalDetailsEditable(lifecycle) ? actor.edit : actor.approver
+}
+
+/**
  * The lifecycle moves `actor` may make from `from`, in display order. `suspendedByApprover`: the
  * suspension was made by a pharmacist, so only a pharmacist lifts it (a professional control the Owner
- * cannot override, spec §5).
+ * cannot override, spec §5). demo: fictional seed data, never approved or sold (migration 0019).
  */
-export function lifecycleMoves(from: ProductLifecycle, actor: CatalogueActor, ctx: { suspendedByApprover: boolean }): ProductLifecycle[] {
+export function lifecycleMoves(from: ProductLifecycle, actor: CatalogueActor, ctx: { suspendedByApprover: boolean; demo?: boolean }): ProductLifecycle[] {
   const stop = actor.owner || actor.approver
   switch (from) {
     case 'Draft':
       return [...(actor.approver ? (['Reviewed'] as const) : []), ...(stop ? (['Withdrawn'] as const) : [])]
     case 'Reviewed':
-      return [...(actor.approver ? (['Approved', 'Draft'] as const) : []), ...(stop ? (['Withdrawn'] as const) : [])]
+      return [...(actor.approver && !ctx.demo ? (['Approved'] as const) : []), ...(actor.approver ? (['Draft'] as const) : []), ...(stop ? (['Withdrawn'] as const) : [])]
     case 'Approved':
       return [...(actor.owner ? (['Active'] as const) : []), ...(stop ? (['Withdrawn'] as const) : [])]
     case 'Active':

@@ -9,7 +9,9 @@ import { withTenant, type Sql, type TransactionSql } from '@hola/db'
 import type { Pack, ProductCategory, ProductLifecycle } from '@hola/domain'
 import {
   catalogueRights,
+  CLINICAL_FIELDS,
   clinicalDetailsEditable,
+  detailsEditable,
   gtinProblem,
   lifecycleMoves,
   packProblems,
@@ -149,11 +151,12 @@ function detail(p: ProductView, rights: CatalogueActor): ProductDetail {
   return {
     ...p,
     allowed: {
-      edit: live && rights.edit,
+      // After approval only a pharmacist edits (compliance review of Step 2.1).
+      edit: detailsEditable(p.lifecycle, rights),
       editClinical: live && rights.edit && !frozen,
       // Only a pharmacist adds a pack to an approved product (decided 7 Dec 2026).
       addPack: live && rights.edit && (!frozen || rights.approver),
-      moves: lifecycleMoves(p.lifecycle, rights, { suspendedByApprover: p.suspendedAs === 'Pharmacist' }),
+      moves: lifecycleMoves(p.lifecycle, rights, { suspendedByApprover: p.suspendedAs === 'Pharmacist', demo: p.demo }),
     },
   }
 }
@@ -178,14 +181,23 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
     const err = e as { code?: string; constraint_name?: string }
     if (err.code === '23505' && err.constraint_name === 'product_packs_gtin_in_use') throw new CatalogueError(409, 'gtin_taken')
     if (err.code === '23505' && err.constraint_name === 'product_packs_code_in_use') throw new CatalogueError(409, 'pack_code_taken')
+    if (err.code === '23505' && err.constraint_name === 'product_packs_internal_code') throw new CatalogueError(409, 'pack_code_taken')
     throw e
   }
 }
 
+/**
+ * The pack's internal code: P000123-BOX, or BOX-2, BOX-3… when the code was used before (a retired pack). The
+ * product row is locked, so the first free one stays free; codes may contain hyphens, so check, never count.
+ */
 async function internalCodeFor(t: TransactionSql, product: { id: string; productNumber: number }, code: string): Promise<string> {
-  const [n] = await t`select count(*)::int as n from product_packs where product_id = ${product.id} and code = ${code}`
   const base = `P${String(product.productNumber).padStart(6, '0')}-${code}`
-  return n!.n === 0 ? base : `${base}-${(n!.n as number) + 1}`
+  for (let n = 1; n < 1000; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`
+    const [taken] = await t`select 1 from product_packs where internal_code = ${candidate}`
+    if (!taken) return candidate
+  }
+  throw new CatalogueError(409, 'pack_code_taken')
 }
 
 const auditState = (p: ProductView) => ({ ...p, packs: p.packs.map((k) => ({ ...k })) })
@@ -297,7 +309,7 @@ export async function createProduct(deps: CatalogueDeps, c: Caller, input: NewPr
   })
 }
 
-const CLINICAL_COLUMNS = { genericName: 'generic_name', strength: 'strength', dosageForm: 'dosage_form', route: 'route', baseUnit: 'base_unit' } as const
+const DETAIL_KEYS = ['genericName', 'brandName', 'strength', 'dosageForm', 'route', 'manufacturer', 'registrationReference', 'category', 'storage', 'baseUnit'] as const
 
 /** Edits a product's details. Clinical details only before approval; a Reviewed product goes back to Draft (0019). */
 export type ProductChange = { [K in keyof ProductDetails]?: ProductDetails[K] | undefined }
@@ -308,10 +320,12 @@ export async function updateProduct(deps: CatalogueDeps, c: Caller, id: string, 
     const before = await loadProduct(t, id, true)
     if (!rights.edit) throw new CatalogueError(403, 'not_permitted')
     if (before.lifecycle === 'Withdrawn') throw new CatalogueError(409, 'product_withdrawn')
-    const clinical = (Object.keys(CLINICAL_COLUMNS) as Array<keyof typeof CLINICAL_COLUMNS>).some(
-      (k) => change[k] !== undefined && change[k] !== before[k],
-    )
-    if (clinical && !clinicalDetailsEditable(before.lifecycle)) throw new CatalogueError(409, 'product_frozen')
+    const changed = DETAIL_KEYS.filter((k) => change[k] !== undefined && (change[k] ?? null) !== (before[k] ?? null))
+    if (changed.some((k) => (CLINICAL_FIELDS as ReadonlyArray<string>).includes(k)) && !clinicalDetailsEditable(before.lifecycle))
+      throw new CatalogueError(409, 'product_frozen')
+    if (!detailsEditable(before.lifecycle, rights)) throw new CatalogueError(403, 'not_permitted')
+    // Nothing to change: no new revision, no audit record (a no-op must not void a pending approval).
+    if (changed.length === 0) return detail(before, rights)
     const v = <K extends keyof ProductDetails>(k: K) => (change[k] === undefined ? (before[k] as ProductDetails[K]) : change[k])
     await t`
       update master_products set
@@ -348,7 +362,7 @@ export async function addPack(deps: CatalogueDeps, c: Caller, id: string, pack: 
 
 export type PackChange = { label?: string | undefined; gtin?: string | null | undefined; factor?: number | undefined }
 
-/** Edits a pack's label or GTIN at any time, its factor only before approval. */
+/** Edits a pack's label or GTIN (after approval, a pharmacist only), its factor only before approval. */
 export async function updatePack(deps: CatalogueDeps, c: Caller, id: string, packId: string, change: PackChange): Promise<ProductDetail> {
   return tenant(deps, c, async (t) => {
     const rights = await rightsOf(t, c)
@@ -359,7 +373,10 @@ export async function updatePack(deps: CatalogueDeps, c: Caller, id: string, pac
     if (before.lifecycle === 'Withdrawn') throw new CatalogueError(409, 'product_withdrawn')
     if (pack.retiredOn !== null) throw new CatalogueError(409, 'pack_retired')
     if (change.factor !== undefined && change.factor !== pack.factor && !clinicalDetailsEditable(before.lifecycle)) throw new CatalogueError(409, 'product_frozen')
+    // After approval a label or barcode decides what is received and sold: a pharmacist's change (compliance review).
+    if (!detailsEditable(before.lifecycle, rights)) throw new CatalogueError(403, 'not_permitted')
     const next = { code: pack.code, label: change.label ?? pack.label, factor: change.factor ?? pack.factor, gtin: change.gtin === undefined ? pack.gtin : change.gtin }
+    if (next.label === pack.label && next.factor === pack.factor && next.gtin === pack.gtin) return detail(before, rights)
     checkPacks([...inUse(before).filter((k) => k.code !== pack.code), next])
     return guarded(async () => {
       await t`update product_packs set label = ${next.label}, factor = ${next.factor}, gtin = ${next.gtin} where id = ${packId}`
@@ -380,6 +397,7 @@ export async function retirePack(deps: CatalogueDeps, c: Caller, id: string, pac
     if (!rights.edit) throw new CatalogueError(403, 'not_permitted')
     if (before.lifecycle === 'Withdrawn') throw new CatalogueError(409, 'product_withdrawn')
     if (pack.retiredOn !== null) throw new CatalogueError(409, 'pack_retired')
+    if (!detailsEditable(before.lifecycle, rights)) throw new CatalogueError(403, 'not_permitted')
     checkPacks(inUse(before).filter((k) => k.code !== pack.code))
     await t`update product_packs set retired_on = app_business_day() where id = ${packId}`
     const after = await loadProduct(t, id)
@@ -413,9 +431,9 @@ export async function moveProduct(
   return tenant(deps, c, async (t) => {
     const rights = await rightsOf(t, c)
     const before = await loadProduct(t, id, true)
-    const ctx = { suspendedByApprover: before.suspendedAs === 'Pharmacist' }
+    const ctx = { suspendedByApprover: before.suspendedAs === 'Pharmacist', demo: before.demo }
     if (!lifecycleMoves(before.lifecycle, rights, ctx).includes(input.to)) {
-      const exists = lifecycleMoves(before.lifecycle, ANYONE, ctx).includes(input.to) || lifecycleMoves(before.lifecycle, ANYONE, { suspendedByApprover: !ctx.suspendedByApprover }).includes(input.to)
+      const exists = lifecycleMoves(before.lifecycle, ANYONE, ctx).includes(input.to) || lifecycleMoves(before.lifecycle, ANYONE, { ...ctx, suspendedByApprover: !ctx.suspendedByApprover }).includes(input.to)
       throw exists ? new CatalogueError(403, 'not_permitted') : new CatalogueError(409, 'lifecycle_move_not_allowed')
     }
     if (input.revision !== before.revision) throw new CatalogueError(409, 'product_changed')

@@ -5,6 +5,7 @@ import {
   CLINICAL_FIELDS,
   catalogueRights,
   clinicalDetailsEditable,
+  detailsEditable,
   gtinProblem,
   lifecycleMoves,
   packLadder,
@@ -164,12 +165,25 @@ describe('lifecycle moves (spec §6.5; decided 7 Dec 2026)', () => {
     expect(moves('Suspended', APPROVER, false)).toEqual(['Withdrawn'])
     expect(moves('Suspended', BOTH, true)).toEqual(['Active', 'Withdrawn'])
   })
+  it('a demo product is never approved (compliance review of Step 2.1)', () => {
+    expect(lifecycleMoves('Reviewed', APPROVER, { suspendedByApprover: false, demo: true })).toEqual(['Draft', 'Withdrawn'])
+  })
+  it('after approval only a pharmacist edits brand, storage, pack labels and GTINs', () => {
+    expect(detailsEditable('Draft', OWNER)).toBe(true)
+    expect(detailsEditable('Reviewed', OWNER)).toBe(true)
+    for (const s of ['Approved', 'Active', 'Suspended'] as const) {
+      expect(detailsEditable(s, OWNER)).toBe(false)
+      expect(detailsEditable(s, APPROVER)).toBe(true)
+    }
+    expect(detailsEditable('Withdrawn', BOTH)).toBe(false)
+    expect(detailsEditable('Draft', READER)).toBe(false)
+  })
   it('Withdrawn is final, and a reader moves nothing', () => {
     expect(moves('Withdrawn', BOTH)).toEqual([])
     for (const from of ['Draft', 'Reviewed', 'Approved', 'Active', 'Suspended'] as const) expect(moves(from, READER)).toEqual([])
   })
   it('clinical details are editable only before approval', () => {
-    expect(CLINICAL_FIELDS).toEqual(['genericName', 'strength', 'dosageForm', 'route', 'baseUnit'])
+    expect(CLINICAL_FIELDS).toEqual(['genericName', 'strength', 'dosageForm', 'route', 'baseUnit', 'registrationReference', 'manufacturer', 'category'])
     expect(clinicalDetailsEditable('Draft')).toBe(true)
     expect(clinicalDetailsEditable('Reviewed')).toBe(true)
     for (const s of ['Approved', 'Active', 'Suspended', 'Withdrawn'] as const) expect(clinicalDetailsEditable(s)).toBe(false)

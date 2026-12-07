@@ -114,6 +114,9 @@ describe('catalogue in the database (0019)', () => {
     await toActive(id)
     await expect(asA((t) => t`update master_products set strength = '1 g' where id = ${id}`)).rejects.toThrow(/clinical details are frozen/)
     await expect(asA((t) => t`update master_products set base_unit = 'capsule' where id = ${id}`)).rejects.toThrow(/clinical details are frozen/)
+    for (const set of [t => t`update master_products set registration_reference = 'TMDA/DEMO/2' where id = ${id}`, t => t`update master_products set manufacturer = 'Other Ltd' where id = ${id}`, t => t`update master_products set category = 'Cosmetic' where id = ${id}`] as Array<(t: postgres.TransactionSql) => Promise<unknown>>) {
+      await expect(asA(set)).rejects.toThrow(/clinical details are frozen/)
+    }
     await expect(asA((t) => t`update product_packs set factor = 50 where product_id = ${id} and code = 'BOX'`)).rejects.toThrow(/factors are frozen/)
     await asA((t) => t`update master_products set brand_name = 'Demo brand', storage = 'Below 25 °C' where id = ${id}`)
     await asA((t) => t`update product_packs set gtin = '4006381333931', label = 'Box' where product_id = ${id} and code = 'BOX'`)
@@ -125,23 +128,30 @@ describe('catalogue in the database (0019)', () => {
     await expect(asA((t) => t`update product_packs set label = 'x' where product_id = ${id} and code = 'BOX' and factor = 100`)).rejects.toThrow(/retired pack cannot change/)
   })
 
-  it('editing a Reviewed product or its packs sends it back to Draft; every change moves the revision on', async () => {
+  it('any edit to a Reviewed product or its packs sends it back to Draft; every change moves the revision on', async () => {
     const id = await newProduct()
     await move(id, 'Reviewed', { reviewed_by: ids.pharmacist_a! })
     const r1 = (await product(id)).revision as number
-    await asA((t) => t`update master_products set manufacturer = 'Demo Pharma Ltd' where id = ${id}`)
-    expect(await product(id)).toMatchObject({ lifecycle: 'Reviewed', revision: r1 + 1 })
+    await asA((t) => t`update master_products set storage = 'Below 30 °C' where id = ${id}`)
+    expect(await product(id)).toMatchObject({ lifecycle: 'Draft', reviewed_by: null, revision: r1 + 1 })
+    await move(id, 'Reviewed', { reviewed_by: ids.pharmacist_a! })
     await asA((t) => t`update master_products set strength = '1 g' where id = ${id}`)
-    expect(await product(id)).toMatchObject({ lifecycle: 'Draft', reviewed_by: null, revision: r1 + 2 })
+    expect(await product(id)).toMatchObject({ lifecycle: 'Draft', reviewed_by: null })
 
     await move(id, 'Reviewed', { reviewed_by: ids.pharmacist_a! })
     await asA((t) => t`update product_packs set factor = 200 where product_id = ${id} and code = 'BOX'`)
     expect((await product(id)).lifecycle).toBe('Draft')
 
     await move(id, 'Reviewed', { reviewed_by: ids.pharmacist_a! })
-    const r2 = (await product(id)).revision as number
     await asA((t) => t`update product_packs set gtin = '96385074' where product_id = ${id} and code = 'TAB'`)
-    expect(await product(id)).toMatchObject({ lifecycle: 'Reviewed', revision: r2 + 1 })
+    expect((await product(id)).lifecycle).toBe('Draft')
+  })
+
+  it('a demo product is never approved or sold', async () => {
+    const [p] = await owner`insert into master_products (organization_id, generic_name, base_unit, created_by, demo)
+      values (${ids.org_a!}, 'Demo only', 'tablet', ${ids.owner_a!}, true) returning id`
+    await move(p!.id, 'Reviewed', { reviewed_by: ids.pharmacist_a! })
+    await expect(move(p!.id, 'Approved', { approved_by: ids.pharmacist_a! })).rejects.toThrow(/demo product is never approved/)
   })
 
   it('GTINs are digits as supplied and identify one pack in use; internal codes never look like GTINs', async () => {
