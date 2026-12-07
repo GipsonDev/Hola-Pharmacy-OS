@@ -1,6 +1,6 @@
 import { backOfficeSections, type BackOfficeSection } from '@hola/rules'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { Building2, LayoutDashboard, LogOut, Menu, Network, ScrollText, Store, Users, X, type LucideIcon } from 'lucide-react'
+import { Building2, LayoutDashboard, LogOut, Menu, Network, Package, ScrollText, Store, Users, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Brand } from '../components/brand.tsx'
 import { LanguageSwitch } from '../components/language-switch.tsx'
@@ -13,10 +13,10 @@ import { access, PremisesProvider, usePremises } from '../lib/premises.tsx'
 import { useSignOut } from '../lib/sign-out.ts'
 import { cn } from '../lib/utils.ts'
 
-export const SECTION_PATH = { home: '/', organization: '/organization', premises: '/premises', people: '/people', audit: '/audit' } as const satisfies Record<BackOfficeSection, string>
-const SECTION_ICON: Record<BackOfficeSection, LucideIcon> = { home: LayoutDashboard, organization: Network, premises: Store, people: Users, audit: ScrollText }
+export const SECTION_PATH = { home: '/', organization: '/organization', premises: '/premises', catalogue: '/catalogue', people: '/people', audit: '/audit' } as const satisfies Record<BackOfficeSection, string>
+const SECTION_ICON: Record<BackOfficeSection, LucideIcon> = { home: LayoutDashboard, organization: Network, premises: Store, catalogue: Package, people: Users, audit: ScrollText }
 const GROUPS: Array<{ label: 'nav.workspace' | 'nav.governance'; sections: BackOfficeSection[] }> = [
-  { label: 'nav.workspace', sections: ['home', 'organization', 'premises'] },
+  { label: 'nav.workspace', sections: ['home', 'organization', 'premises', 'catalogue'] },
   { label: 'nav.governance', sections: ['people', 'audit'] },
 ]
 
