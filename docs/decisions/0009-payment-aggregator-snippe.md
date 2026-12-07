@@ -46,6 +46,15 @@ Snippe is licensed, and it has been used in production on another project, so it
 - Phase 4 gains a dependency on pg-boss (planned in ADR 0001) and a public HTTPS webhook endpoint on the API.
 - Offline sales (Phase 5) cannot take a confirmed mobile-money tender; offline, mobile money is at most an Unverified claim to be confirmed after sync.
 
+## Amendment, 7 Dec 2026: collection back in Release 2
+
+The Step 1.9 re-plan moved Snippe collection back to Release 2 so the pilot can go live on 17 May 2027 instead of 7 June. Everything above still applies when it is built. Until then:
+
+- A mobile-money tender is a typed reference and stays **Unverified** (non-negotiable 10, AC-25).
+- A manager may mark it **Manually reconciled** after checking the merchant statement, with a reason, audited. This is spec §10.2's "manually reconciled" state, never shown as Verified.
+- The pilot therefore does not have provider confirmation. The Reason above ("real confirmation instead of manual reference checks") applies from Release 2.
+- pg-boss and the public webhook endpoint are no longer Phase 4 dependencies.
+
 ## Open
 
 - [ ] Sandbox: the docs do not describe one (only `https://api.snippe.sh`). Confirm with Snippe how to test without real money.

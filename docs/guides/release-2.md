@@ -13,9 +13,18 @@ after confirmation. Never invent a fiscal number. Tests: AC-26 and supplier sand
 contract tests. Run compliance-reviewer.
 ```
 
+## Moved here from Release 1 (7 Dec 2026)
+
+To bring the pilot go-live forward to 17 May 2027, these were moved out of Release 1. Their prompts stay in the phase guides:
+
+- **Snippe mobile-money collection:** [phase-4-pos-dispensing.md](phase-4-pos-dispensing.md), "Release 2: Snippe collection". Build it before R2.2. It sets the provider-confirmed Verified state that Step 4.4 left unused.
+- **Supplier invoices and payables:** [phase-3-procurement-transfers.md](phase-3-procurement-transfers.md), Step 3.3.
+- **Batch labels:** [phase-3-procurement-transfers.md](phase-3-procurement-transfers.md), Step 3.5. Receipts were already built in Step 4.1.
+- **Recovery of queued events from a revoked or broken terminal:** a manager-approved export and upload path (spec §14.4). The pilot uses a written SOP until then.
+
 ## Step R2.2 — Payment settlement reconciliation
 
-Snippe collection is built in Phase 4 (Step 4.4). Release 2 adds the finance side.
+Build this after Snippe collection (above). Release 2 adds the finance side.
 
 ```text
 Build payment reconciliation for Snippe: a daily job that lists payments
