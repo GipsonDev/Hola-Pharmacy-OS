@@ -39,8 +39,14 @@ try {
     ? values.org.map((id) => ({ id, name: '' }))
     : ((await client`select id, name from organizations order by created_at`) as unknown as Array<{ id: string; name: string }>)
   if (orgs.length === 0) {
-    console.error('No organizations visible: this role cannot list them past row-level security. Name them with --org <id>.')
-    process.exit(2)
+    // An empty list is only trustworthy from a role that sees past row-level security: otherwise the
+    // organizations may exist but be hidden, and "nothing to verify" would be a false all-clear.
+    const [role] = (await client`select rolsuper or rolbypassrls as sees_all from pg_roles where rolname = current_user`) as unknown as Array<{ sees_all: boolean }>
+    if (!role?.sees_all) {
+      console.error('No organizations visible: this role cannot list them past row-level security. Name them with --org <id>.')
+      process.exit(2)
+    }
+    console.log('OK     no organizations: nothing to verify')
   }
   for (const org of orgs) {
     const report: ChainReport = await withTenant(client, org.id, async (t) =>

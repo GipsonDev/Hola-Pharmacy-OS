@@ -63,6 +63,11 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [x] ADR 0004: authentication (library choice, sessions, MFA for Owner, device enrolment and offline tokens) (Step 1.1, PR #11); implemented in Step 1.2 (PRs #12–#14: sign-in, MFA, lockout, sessions, POS terminal enrolment and revocation)
 - [x] Postgres-backed `SyncStore` and repositories; API connects as a non-superuser role (Step 1.3, PR #15)
 - [x] Re-plan with the real pace (Step 1.9, PR #26; Release 2 moves 7 Dec 2026)
+- [x] **Phase 1 gate (7 Dec 2026):**
+  - AC-01–AC-04: covered in rules, db, api and web tests; CI on main green with nothing skipped.
+  - Audit chain: `audit:verify` passes on a freshly migrated empty database and again after every database test has run on it (36 organizations, 0 broken). Both now run in CI.
+  - Sign-in with MFA and terminal enrolment and revocation: automated tests pass (identity 31, terminals 10, web shell). The manual MFA sign-in is yours to do with `create-owner`.
+  - Backlog dates: re-planned for solo pace.
 - [x] Organization, legal entity, premises, warehouse, stock location CRUD with audit (AC-01, AC-02). API only; screens come with the back-office shell. Kiswahili messages are drafts for native-speaker review
 - [x] Users, role assignments, professional credentials with evidence upload (AC-04). PR A (users, logins, role assignments; migrations 0010–0011) and PR B (credentials and evidence; migration 0012). Decided 6 Dec 2026: a Superintendent / PIC with a verified credential verifies credentials (the Owner only the first); a GM manages staff roles at their own premises; restricted dispensing needs a Superintendent / PIC with a valid Pharmacist credential there; evidence uploads as raw bodies to a storage interface (local folder now, S3 at deployment)
 - [x] Staff sign in with a password their manager set: they must change it before anything else (decided 6 Dec 2026, review of Step 1.5 PR A; migration 0011). Screens: the back office must offer the change when `/v1/me` says `passwordChangeRequired`
@@ -126,6 +131,10 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 hardware tests ([docs/guides/hardware-test.md](guides/hardware-test.md)) and record ADR 0005-counter-hardware, by 5 Feb 2027
 - [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 user sessions ([docs/guides/usability-test-plan.md](guides/usability-test-plan.md)) and add the findings to this backlog, by 5 Feb 2027
 
+- [ ] Terminals in the back office and the POS, needed before Step 4.1:
+  - Back office: list a premises' terminals; register one, showing its single-use enrolment code; revoke with a reason (Owner, or the GM of that premises). The API has register and revoke but no list.
+  - POS: an enrolment screen that generates the device key and exchanges the code.
+  - Found at the Phase 1 gate: enrolment and revocation work and are tested, but only through the API.
 - [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts printed through the print agent (AC-08, AC-17)
 - [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
 - [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
