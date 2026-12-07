@@ -13,7 +13,7 @@ import { ApiError } from './lib/api.ts'
 import { meQuery, sessionChanged, STAGE_PATH, stageOf, type Stage } from './lib/session.ts'
 import { ChangePasswordScreen, EnrolScreen, SignInScreen, VerifyScreen } from './screens/auth.tsx'
 import { ShellLayout } from './screens/layout.tsx'
-import { AuditPage, HomePage, NotFoundPage, OrganizationPage, PeoplePage, PremisesDetailPage, PremisesPage } from './screens/pages.tsx'
+import { AuditPage, HomePage, NotFoundPage, OrganizationPage, PeoplePage, PersonPage, PremisesDetailPage, PremisesPage } from './screens/pages.tsx'
 
 /**
  * Routes are defined in code (no generated route tree). Each route sends a session to the screen
@@ -75,14 +75,22 @@ const premisesDetailRoute = createRoute({
   },
 })
 const peopleRoute = createRoute({ getParentRoute: () => shellRoute, path: '/people', component: PeoplePage })
-const auditRoute = createRoute({ getParentRoute: () => shellRoute, path: '/audit', component: AuditPage })
+const personRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/people/$userId',
+  component: function PersonRoute() {
+    const { userId } = personRoute.useParams()
+    return <PersonPage key={userId} userId={userId} />
+  },
+})
+const auditRoute =createRoute({ getParentRoute: () => shellRoute, path: '/audit', component: AuditPage })
 
 export const routeTree = rootRoute.addChildren([
   signInRoute,
   verifyRoute,
   passwordRoute,
   twoStepRoute,
-  shellRoute.addChildren([homeRoute, organizationRoute, premisesRoute, premisesDetailRoute, peopleRoute, auditRoute]),
+  shellRoute.addChildren([homeRoute, organizationRoute, premisesRoute, premisesDetailRoute, peopleRoute, personRoute, auditRoute]),
 ])
 
 export function makeRouter(queryClient: QueryClient, history?: RouterHistory) {
