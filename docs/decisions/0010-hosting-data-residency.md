@@ -26,4 +26,4 @@ Prescription and dispensing records are health data. Keeping production data in 
 ## Open
 
 - [ ] Choose the Tanzanian data centre or provider
-- [ ] PDPC registration: owner and target date (must be before pilot go-live, 7 Jun 2027; target 21 May 2027, re-planned 7 Dec 2026)
+- [ ] PDPC registration: owner and target date (must be before pilot go-live, 17 May 2027; target 30 Apr 2027, re-planned 7 Dec 2026)

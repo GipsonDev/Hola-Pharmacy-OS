@@ -90,6 +90,6 @@ Phase 0 is closed with deferrals so Phase 1 can start. Each deferred step is a b
 | Step | Status | Must be done before |
 | --- | --- | --- |
 | 0.1 Decisions | Done: ADRs 0006–0013 ([PR #5](https://github.com/GipsonDev/Hola-Pharmacy-OS/pull/5)). VAT (0008) and fiscal (0007) are provisional with review dates. The only "Decision needed" left in the V2.1 additions is the tax-line rounding rule, which does not block Phase 1. | — |
-| 0.2 Hardware tests | Deferred. Script and samples ready ([hardware-test.md](hardware-test.md)); ADR 0005 written after the tests. | Phase 3, Step 3.5 (labels and printing) |
+| 0.2 Hardware tests | Deferred. Script and samples ready ([hardware-test.md](hardware-test.md)); ADR 0005 written after the tests. | Phase 4, Step 4.1 (counter sale), by 5 Feb 2027 (labels moved to Release 2 on 7 Dec 2026) |
 | 0.3 User sessions | Deferred. Plan ready ([usability-test-plan.md](usability-test-plan.md)). | Phase 4, Step 4.1 (counter sale) |
 | 0.4 Migration data | Deferred. `migration-samples/` is gitignored and ready for the exports. | Phase 6, Step 6.4 (migration tooling) |

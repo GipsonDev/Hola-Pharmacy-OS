@@ -6,7 +6,8 @@
 
 ## Before you start
 
-- Phase 3 gate passed. Printer and scanner chosen (Phase 0 hardware ADR).
+- Phase 3 gate passed.
+- **Blockers before Step 4.1:** hardware tests run and ADR 0005-counter-hardware recorded ([hardware-test.md](hardware-test.md)); user sessions run and findings in the backlog ([usability-test-plan.md](usability-test-plan.md)). Both by 5 Feb 2027.
 
 ## Step 4.1 — Counter sale
 
@@ -15,8 +16,10 @@ Build the POS sale screen in apps/pos per docs/spec/08-pos-payments-fiscal.md an
 06-workflows.md: premises and open register shift required (premisesActivationIssues),
 scan or search, eligibility badges BEFORE stock (productEligibility), FEFO batch
 suggestion (fefoOrder) with audited manual override, pack selection (baseUnits),
-discounts within limits (saleAmounts), cash tender, receipt printed via the print
-agent and clearly marked "not a fiscal receipt" until VFD is live. The server
+discounts within limits (saleAmounts), cash tender, receipt printed as ESC/POS via
+the print agent on localhost (per docs/spec/07-barcode-printing.md; reprints logged
+with user, time and reason) and clearly marked "not a fiscal receipt" until VFD is
+live. The server
 commit endpoint re-checks everything and posts through the posting service with an
 idempotency key. Tests: AC-08, AC-17. Run ledger-security-reviewer and
 compliance-reviewer.
@@ -49,7 +52,28 @@ a reason. Tests: AC-25 (typed mobile-money reference stays unverified), AC-26,
 AC-27 (refund audited).
 ```
 
-## Step 4.4 — Split tender and Snippe mobile money
+## Step 4.4 — Split tender (Release 1: manual mobile-money references)
+
+> **Snippe collection moved to Release 2 on 7 Dec 2026** (Step 1.9 re-plan, for a 17 May 2027 pilot go-live). In Release 1, build only this:
+
+```text
+Implement split tender per docs/spec/08-pos-payments-fiscal.md §10.2: cash plus one or
+more mobile-money tenders in one sale. A mobile-money tender is a typed reference and
+stays "Unverified" (AC-25); nothing at the counter can make it Verified. A manager can
+mark an Unverified tender "Manually reconciled" after checking the merchant statement,
+with a reason; it is audited (actor, time, reason), shown apart from Verified
+everywhere, and can be undone only by a later audited entry. Shift totals keep cash,
+unverified and manually reconciled separate. Refunds of mobile-money sales are cash or
+manual refunds with manager approval. Keep the tender model ready for a
+PaymentProvider adapter later (a provider-confirmed "Verified" state exists but
+nothing sets it yet). Never log full customer phone numbers. Tests first: AC-25, a
+cashier cannot reconcile, reconcile needs a reason, shift totals split by state.
+Run ledger-security-reviewer.
+```
+
+**You check:** a sale paid half cash, half mobile money shows the mobile-money part as Unverified on the receipt and in the shift close until a manager reconciles it.
+
+### Release 2: Snippe collection (kept for later)
 
 Payment provider: **Snippe** (decided in Phase 0; see its ADR). Docs: https://docs.snippe.sh/docs/2026-01-25. Before starting, create two API keys in the Snippe dashboard (development and production) with only `collection:create` and `collection:read` scopes, and copy the webhook signing secret (`whsec_...`). Put them in `.env`; never in code.
 

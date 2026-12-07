@@ -1,6 +1,6 @@
 # Build backlog
 
-Phases and gates follow the roadmap. **Pilot go-live target: Monday 7 June 2027** (re-planned 7 Dec 2026 for solo pace; was 2 August 2027). Each task is sized for one or a few Claude Code sessions: plan → failing tests → implement → reviewer subagent → PR. Tick items as they merge.
+Phases and gates follow the roadmap. **Pilot go-live target: Monday 17 May 2027** (re-planned 7 Dec 2026 for solo pace with four items moved to Release 2; was 2 August 2027). Each task is sized for one or a few Claude Code sessions: plan → failing tests → implement → reviewer subagent → PR. Tick items as they merge.
 
 ## Pace and re-plan (Step 1.9, 7 Dec 2026)
 
@@ -17,25 +17,22 @@ Phases and gates follow the roadmap. **Pilot go-live target: Monday 7 June 2027*
 |---|---|---|---|
 | 1 Foundation | 1.1–1.9 | gate by 11 Dec 2026 | none |
 | 2 Catalogue, rules & ledger · G2 | 5 | 14 Dec 2026 – 15 Jan 2027 | none (tax codes built on provisional ADR 0008) |
-| 3 Procurement & transfers | 6 | 18 Jan – 12 Feb 2027 | hardware tests done by 29 Jan |
-| 4 POS & dispensing, online | 5 | 15 Feb – 12 Mar 2027 | user sessions done by 12 Feb; Snippe sandbox by 1 Mar |
-| 5 Offline POS & sync · G3 | 5 | 15 Mar – 16 Apr 2027 | none |
-| 6 Hardening & migration | 5 | 19 Apr – 4 Jun 2027 | pen test booked by 15 Mar for the week of 3 May; migration exports by 16 Apr; PDPC registration by 21 May; EFDs at pilot counters by 28 May |
-| **Pilot go-live** | | **Mon 7 Jun 2027** | |
+| 3 Procurement & transfers | 4 (3.1, 3.2, 3.4, 3.6) | 18 Jan – 5 Feb 2027 | none |
+| 4 POS & dispensing, online | 5 (4.4 reduced) | 8 Feb – 26 Feb 2027 | hardware tests and user sessions done by 5 Feb |
+| 5 Offline POS & sync · G3 | 5 | 1 Mar – 31 Mar 2027 | none |
+| 6 Hardening & migration | 5 | 1 Apr – 14 May 2027 | pen test booked by 1 Mar to start by 19 Apr; migration exports by 1 Apr; PDPC registration by 30 Apr; EFDs at pilot counters by 7 May |
+| **Pilot go-live** | | **Mon 17 May 2027** | |
 
-Phase 6 is the longest phase with the least code. Most of its time goes to the pen test and fixing what it finds, the restore drill, migration dry runs, and training. The go-live date depends more on these outside dates than on build pace.
+Phase 6 is the longest phase with the least code. Most of its time goes to the pen test and fixing what it finds, the restore drill, migration dry runs, and training. The go-live date depends more on these outside dates than on build pace. If the pen test cannot start by 19 Apr or PDPC registration slips past 30 Apr, go-live falls back to 7 June 2027.
 
-**To keep an earlier date (go-live Monday 17 May 2027):** move these four items to Release 2. Together they save about 3 weeks of build. None of them is needed to sell safely at two pilot branches. **This is a proposal, not yet decided.**
+**Moved to Release 2 to keep the earlier date (decided 7 Dec 2026).** These four items save about 3 weeks of build. None of them is needed to sell safely at two pilot branches:
 
-1. **Snippe collection (Step 4.4).** At the pilot, cashiers take cash and record mobile-money payments by hand. A typed reference stays an unverified claim (non-negotiable 10). Saves about 1.5 weeks: signed webhooks, the status fallback and the pg-boss queue.
-2. **Supplier invoices, 3-way match and payables (Step 3.3).** Finance keeps its current process during the pilot. Goods receipt still checks invoice quantity and price. Saves about 1 week.
-3. **Batch labels and the print-agent label flow (Step 3.5).** Branches use the supplier's labels; receipts still print. The hardware tests are still needed for the scanner and receipt printer before Step 4.1. Saves about 3 days.
-4. **Recovery of queued events from a broken terminal (Phase 5).** Support handles a broken terminal by hand during the pilot. Saves about 2 days.
+1. **Snippe collection (was Step 4.4).** At the pilot, a mobile-money tender is a typed reference that stays Unverified (non-negotiable 10, AC-25). A manager can mark it *manually reconciled* against the merchant statement, with a reason, and that state is never shown as Verified (spec §10.2). Saves about 1.5 weeks: the signed webhooks, the status fallback and the pg-boss queue.
+2. **Supplier invoices, 3-way match and payables (was Step 3.3).** Finance keeps its current process during the pilot. Goods receipt still records invoice quantity and price and flags differences. Saves about 1 week. This matches V2.1, which already lists supplier payables under Release 2.
+3. **Batch labels (was Step 3.5).** Branches keep the supplier's packaging labels, and the counter uses the FEFO suggestion with an audited override. Receipt printing through the print agent moves into Step 4.1. Saves about 3 days.
+4. **Recovery of queued events from a broken terminal (was in Phase 5).** During the pilot, support follows a written SOP (spec §14.4: revoke, assess pending events, recover centrally). Saves about 2 days.
 
-Moving them also needs the pen test to start by 19 Apr and PDPC registration done by 30 Apr. If either cannot happen, 7 June stands.
-
-**Keep in the pilot:** recalls, cold chain, transfers, shifts, the offline tests and the load test. They protect patients, stock or cash, or they are gate criteria.
-
+**Kept in the pilot:** recalls, cold chain, transfers, shifts, the offline tests and the load test. They protect patients, stock or cash, or they are gate criteria.
 Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype stopped at Prompt 4).
 
 ## Already in place (initial setup)
@@ -57,14 +54,15 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Choose the Tanzanian data centre; set owner and date for PDPC data-controller registration, before pilot go-live (ADR 0010)
 - [ ] Confirm the journal export format and columns with whoever keeps the accounts (ADR 0011)
 - [ ] Name a deputy catalogue steward (ADR 0012)
-- [ ] Hardware bake-off: scanners, 80 mm receipt printer, 50 × 25 mm label printer, cash drawer, two counter devices; record results in docs/decisions (deferred 2 Dec 2026: blocker at the top of Phase 3)
+- [ ] Hardware bake-off: scanners, 80 mm receipt printer, 50 × 25 mm label printer, cash drawer, two counter devices; record results in docs/decisions (deferred 2 Dec 2026: blocker at the top of Phase 4)
 - [ ] Prototype tests with three cashiers and the superintendent pharmacist (Make prototype as of Prompt 4) (deferred 2 Dec 2026: blocker at the top of Phase 4)
 - [ ] Export current product, stock and supplier data to size migration (deferred 2 Dec 2026: blocker at the top of Phase 6)
 
 ## Phase 1 — Foundation (steps merged 2–7 Dec 2026; gate by 11 Dec 2026)
 
-- [ ] ADR 0004: authentication (library choice, sessions, MFA for Owner, device enrolment and offline tokens)
-- [ ] Postgres-backed `SyncStore` and repositories; API connects as a non-superuser role
+- [x] ADR 0004: authentication (library choice, sessions, MFA for Owner, device enrolment and offline tokens) (Step 1.1, PR #11); implemented in Step 1.2 (PRs #12–#14: sign-in, MFA, lockout, sessions, POS terminal enrolment and revocation)
+- [x] Postgres-backed `SyncStore` and repositories; API connects as a non-superuser role (Step 1.3, PR #15)
+- [x] Re-plan with the real pace (Step 1.9, PR #26; Release 2 moves 7 Dec 2026)
 - [x] Organization, legal entity, premises, warehouse, stock location CRUD with audit (AC-01, AC-02). API only; screens come with the back-office shell. Kiswahili messages are drafts for native-speaker review
 - [x] Users, role assignments, professional credentials with evidence upload (AC-04). PR A (users, logins, role assignments; migrations 0010–0011) and PR B (credentials and evidence; migration 0012). Decided 6 Dec 2026: a Superintendent / PIC with a verified credential verifies credentials (the Owner only the first); a GM manages staff roles at their own premises; restricted dispensing needs a Superintendent / PIC with a valid Pharmacist credential there; evidence uploads as raw bodies to a storage interface (local folder now, S3 at deployment)
 - [x] Staff sign in with a password their manager set: they must change it before anything else (decided 6 Dec 2026, review of Step 1.5 PR A; migration 0011). Screens: the back office must offer the change when `/v1/me` says `passwordChangeRequired`
@@ -116,52 +114,52 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Batches, posting service for movements, nightly drift check, counts with approval (AC-14)
 - [ ] Inventory screen with Physical / Available / Reserved / Quarantined / Expired columns **[Make Prompt 8]** (AC-07)
 
-## Phase 3 — Procurement & transfers (18 Jan – 12 Feb 2027)
-
-- [ ] **BLOCKER before Step 3.5 (labels and printing):** run the Phase 0 hardware tests ([docs/guides/hardware-test.md](guides/hardware-test.md)) and record ADR 0005-counter-hardware, by 29 Jan 2027
+## Phase 3 — Procurement & transfers (18 Jan – 5 Feb 2027)
 
 - [ ] Suppliers, POs, approval (no stock effect) (AC-10)
 - [ ] Goods receipt with several batches per line, GTIN scan, invoice quantity/price check **[Make Prompt 7]** (AC-10)
-- [ ] Supplier invoices, 3-way match, payables (V2.1 §5)
 - [ ] Transfers with all 7 states, scan-to-verify dispatch and receipt, discrepancy resolution **[Make Prompt 9 §2]** (AC-11, AC-12, AC-13)
-- [ ] Labels with expiry and per-batch internal codes, reprint audit, print agent integration **[Make Prompt 9 §3]**
 - [ ] Recall: block → locate across premises → quarantine/return → disposal evidence **[Make Prompt 9 §5]** (AC-15); cold-chain excursions (AC-16)
 
-## Phase 4 — POS & dispensing, online (15 Feb – 12 Mar 2027, after Phase 3)
+## Phase 4 — POS & dispensing, online (8 Feb – 26 Feb 2027, after Phase 3)
 
-- [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 user sessions ([docs/guides/usability-test-plan.md](guides/usability-test-plan.md)) and add the findings to this backlog, by 12 Feb 2027
+- [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 hardware tests ([docs/guides/hardware-test.md](guides/hardware-test.md)) and record ADR 0005-counter-hardware, by 5 Feb 2027
+- [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 user sessions ([docs/guides/usability-test-plan.md](guides/usability-test-plan.md)) and add the findings to this backlog, by 5 Feb 2027
 
-- [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts (AC-08, AC-17)
+- [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts printed through the print agent (AC-08, AC-17)
 - [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
 - [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
-- [ ] Split tender and Snippe mobile-money collection behind a payment-provider adapter (USSD push, signed webhooks, status fallback; provider calls through the pg-boss queue); tenders unverified until confirmed (ADR 0009) **[Make Prompt 9 §1]** (AC-25)
+- [ ] Split tender: cash plus typed mobile-money references that stay Unverified; manager marks a tender manually reconciled with a reason; shift totals keep them apart (AC-25) **[Make Prompt 9 §1]**
 - [ ] Shifts: opening float, close and count, variance review
 
-## Phase 5 — Offline POS & sync (15 Mar – 16 Apr 2027) · Gate G3
+## Phase 5 — Offline POS & sync (1 Mar – 31 Mar 2027) · Gate G3
 
 - [ ] Catalogue/price/rule cache with age policy; restricted items blocked when stale (AC-21)
 - [ ] Sync loop with backoff, Sync Centre screen, conflict review queue (AC-22, AC-23)
-- [ ] Recover queued events from a revoked or broken terminal: manager-approved export/upload path.
 - [ ] Rate-limit `POST /v1/sync/events` per terminal (security review of Step 1.3; batches carry up to 500 events)
 - [ ] Server replay re-checks eligibility, batch and stock; negative projections raised as exceptions (§7.4)
 - [ ] Offline login tokens, revocation on reconnect (AC-20)
 - [ ] Playwright: browser restart, power cut mid-checkout, 72 h offline, 2,000-event backlog (AC-19, AC-24)
 
-## Phase 6 — Hardening & migration (19 Apr – 4 Jun 2027; pilot go-live 7 Jun 2027)
+## Phase 6 — Hardening & migration (1 Apr – 14 May 2027; pilot go-live 17 May 2027)
 
-- [ ] **BLOCKER before Step 6.4 (migration tooling):** put the current system's exports in `migration-samples/` (gitignored) and write `docs/guides/migration-findings.md` (Phase 0 step 0.4), by 16 Apr 2027
+- [ ] **BLOCKER before Step 6.4 (migration tooling):** put the current system's exports in `migration-samples/` (gitignored) and write `docs/guides/migration-findings.md` (Phase 0 step 0.4), by 1 Apr 2027
 
-- [ ] External penetration test (book by 15 Mar 2027 for the week of 3 May); privacy review (AC-28)
+- [ ] External penetration test (book by 1 Mar 2027 to start by 19 Apr); privacy review (AC-28)
 - [ ] Backup and restore drill within RPO/RTO (AC-29)
 - [ ] Load test against the V2.1 targets
-- [ ] Migration dry run per pilot branch; SOPs and training in Kiswahili
+- [ ] Migration dry run per pilot branch; SOPs (including broken-terminal recovery and manual mobile-money reconciliation) and training in Kiswahili
 - [ ] Fiscal arrangement in place for pilot counters (EFD per ADR 0007, unless replaced)
-- [ ] PDPC data-controller registration done, by 21 May 2027 (ADR 0010)
+- [ ] PDPC data-controller registration done, by 30 Apr 2027 (ADR 0010)
 
-## Release 2 — after pilot go-live (7 Jun – 3 Sep 2027)
+## Release 2 — after pilot go-live (17 May – 3 Sep 2027)
 
 - [ ] Wholesale premises, customers with verification, quotations, credit limits, invoices, partial payments, ageing **[Make Prompt 9 §4]**
-- [ ] Snippe settlement reconciliation (daily match, fees, mismatch review queue); collection itself is built in Phase 4 (ADR 0009)
+- [ ] Snippe mobile-money collection behind a payment-provider adapter (USSD push, signed webhooks, status fallback, pg-boss queue) (ADR 0009; moved from Phase 4 on 7 Dec 2026)
+- [ ] Snippe settlement reconciliation (daily match, fees, mismatch review queue)
+- [ ] Supplier invoices, 3-way match, payables (V2.1 §5; moved from Phase 3 on 7 Dec 2026)
+- [ ] Labels with expiry and per-batch internal codes, reprint audit, ZPL through the print agent **[Make Prompt 9 §3]** (moved from Phase 3 on 7 Dec 2026)
+- [ ] Recover queued events from a revoked or broken terminal: manager-approved export/upload path (moved from Phase 5 on 7 Dec 2026)
 - [ ] TRA VFD integration through the approved supplier; fiscal states and credit notes
 - [ ] Accounting journal export; replenishment suggestions; owner dashboards with scope and freshness on every KPI (AC-30)
 
