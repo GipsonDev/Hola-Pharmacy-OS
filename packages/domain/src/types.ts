@@ -83,3 +83,10 @@ export type Pack = {
   /** Base units contained in one of this pack, a positive whole number */
   factor: number
 }
+
+/** Catalogue lifecycle (spec §6.5). Only Active products are sellable; Withdrawn is final. */
+export const PRODUCT_LIFECYCLES = ['Draft', 'Reviewed', 'Approved', 'Active', 'Suspended', 'Withdrawn'] as const
+export type ProductLifecycle = (typeof PRODUCT_LIFECYCLES)[number]
+
+export const PRODUCT_CATEGORIES = ['Medicine', 'Medical supply', 'Cosmetic', 'Other'] as const
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number]

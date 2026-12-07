@@ -3,7 +3,7 @@
  * back office and POS (screens). The Kiswahili is a DRAFT: have a native speaker check it before
  * the pilot.
  */
-import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory } from './types.ts'
+import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle } from './types.ts'
 
 export type Lang = 'en' | 'sw'
 export type Label = Readonly<Record<Lang, string>>
@@ -108,6 +108,57 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   unsupported_document_type: { en: 'Upload a PDF, JPEG or PNG file', sw: 'Pakia faili la PDF, JPEG au PNG' },
   document_too_large: { en: 'The file is larger than 10 MB', sw: 'Faili ni kubwa kuliko MB 10' },
   document_type_mismatch: { en: 'The file content does not match its type', sw: 'Maudhui ya faili hayalingani na aina yake' },
+  // catalogue (Step 2.1)
+  product_not_found: { en: 'Product not found', sw: 'Bidhaa haikupatikana' },
+  pack_not_found: { en: 'Pack not found', sw: 'Kifungashio hakikupatikana' },
+  product_withdrawn: { en: 'A withdrawn product cannot change', sw: 'Bidhaa iliyoondolewa haiwezi kubadilishwa' },
+  product_frozen: {
+    en: 'This product is approved: its clinical details and pack sizes cannot change. Retire the pack and add a new one, or withdraw the product and create a new one',
+    sw: 'Bidhaa hii imeidhinishwa: taarifa zake za kitabibu na ukubwa wa vifungashio haviwezi kubadilishwa. Staafisha kifungashio na uongeze kipya, au ondoa bidhaa na uunde mpya',
+  },
+  product_changed: {
+    en: 'This product changed since you opened it; check it again before continuing',
+    sw: 'Bidhaa hii imebadilika tangu ulipoifungua; ikague tena kabla ya kuendelea',
+  },
+  lifecycle_move_not_allowed: { en: 'A product cannot move to that state from here', sw: 'Bidhaa haiwezi kuhamia hali hiyo kutoka hapa' },
+  reason_required: { en: 'Give a reason', sw: 'Toa sababu' },
+  pack_retired: { en: 'A retired pack cannot change', sw: 'Kifungashio kilichostaafishwa hakiwezi kubadilishwa' },
+  pack_code_taken: { en: 'This product already has a pack with this code', sw: 'Bidhaa hii tayari ina kifungashio chenye msimbo huu' },
+  gtin_taken: { en: 'This GTIN is already used by another pack', sw: 'GTIN hii tayari inatumiwa na kifungashio kingine' },
+  gtin_format: {
+    en: 'A GTIN is 8, 12, 13 or 14 digits, exactly as printed under the barcode',
+    sw: 'GTIN ni tarakimu 8, 12, 13 au 14, kama zilivyochapishwa chini ya msimbopau',
+  },
+  gtin_check_digit: { en: 'This GTIN’s last digit is wrong: check it against the barcode', sw: 'Tarakimu ya mwisho ya GTIN hii si sahihi: ilinganishe na msimbopau' },
+  pack_code_invalid: { en: 'A pack code is 1–12 capital letters, digits or hyphens', sw: 'Msimbo wa kifungashio ni herufi kubwa, tarakimu au vistari 1–12' },
+  pack_code_duplicate: { en: 'Two packs have the same code', sw: 'Vifungashio viwili vina msimbo mmoja' },
+  pack_label_required: { en: 'Every pack needs a name', sw: 'Kila kifungashio kinahitaji jina' },
+  pack_factor_invalid: {
+    en: 'A pack holds a whole number of base units (1 or more): 0 or 2.5 is not allowed',
+    sw: 'Kifungashio kina idadi kamili ya vipimo vya msingi (1 au zaidi): 0 au 2.5 hairuhusiwi',
+  },
+  pack_factor_duplicate: { en: 'Two packs have the same size', sw: 'Vifungashio viwili vina ukubwa mmoja' },
+  pack_base_missing: { en: 'Exactly one pack must be the base unit (size 1)', sw: 'Kifungashio kimoja tu kiwe kipimo cha msingi (ukubwa 1)' },
+  pack_not_whole_multiple: {
+    en: 'Each pack must hold a whole number of the next smaller pack, so it can be broken without leftovers',
+    sw: 'Kila kifungashio kiwe na idadi kamili ya kifungashio kidogo kinachofuata, ili kifunguliwe bila mabaki',
+  },
+}
+
+export const PRODUCT_LIFECYCLE_LABELS: Readonly<Record<ProductLifecycle, Label>> = {
+  Draft: { en: 'Draft', sw: 'Rasimu' },
+  Reviewed: { en: 'Reviewed', sw: 'Imekaguliwa' },
+  Approved: { en: 'Approved', sw: 'Imeidhinishwa' },
+  Active: { en: 'Active', sw: 'Inatumika' },
+  Suspended: { en: 'Suspended', sw: 'Imesimamishwa' },
+  Withdrawn: { en: 'Withdrawn', sw: 'Imeondolewa' },
+}
+
+export const PRODUCT_CATEGORY_LABELS: Readonly<Record<ProductCategory, Label>> = {
+  Medicine: { en: 'Medicine', sw: 'Dawa' },
+  'Medical supply': { en: 'Medical supply', sw: 'Vifaa tiba' },
+  Cosmetic: { en: 'Cosmetic', sw: 'Vipodozi' },
+  Other: { en: 'Other', sw: 'Nyingine' },
 }
 
 /** Premises activation (Step 1.6): why an item is not ready, and why selling cannot be switched on. */

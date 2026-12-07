@@ -10,6 +10,7 @@ import { peopleRoutes } from './modules/people/routes.ts'
 import { credentialsRoutes } from './modules/credentials/routes.ts'
 import type { DocumentStore } from './modules/documents/store.ts'
 import { auditRoutes } from './modules/audit/routes.ts'
+import { catalogueRoutes } from './modules/catalogue/routes.ts'
 import { configureAuditKeys, developmentAuditKeys, type AuditKeys } from './modules/audit/keys.ts'
 
 /**
@@ -97,6 +98,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     )
     // The audit log: reading, export, verification and checkpoints (Step 1.7).
     identity.authenticated(app, auditRoutes(deps.identity.sql), '/v1/audit')
+    // The master catalogue: products and packs (Step 2.1).
+    identity.authenticated(app, catalogueRoutes({ sql: deps.identity.sql }), '/v1/catalogue')
     // Professional credentials and their evidence (Step 1.5 PR B).
     if (deps.documents)
       identity.authenticated(app, credentialsRoutes({ sql: deps.identity.sql, store: deps.documents, identity }), '/v1/credentials')

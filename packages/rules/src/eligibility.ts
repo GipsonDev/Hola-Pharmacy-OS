@@ -1,4 +1,4 @@
-import type { Premises, RuleVersion } from '@hola/domain'
+import type { Premises, ProductLifecycle, RuleVersion } from '@hola/domain'
 import { isOnOrBefore, parseDay } from './dates.ts'
 
 /**
@@ -8,6 +8,7 @@ import { isOnOrBefore, parseDay } from './dates.ts'
  */
 export type Eligibility =
   | { status: 'eligible'; ruleVersion: number }
+  | { status: 'notActive'; reason: string }
   | { status: 'prescriptionRequired'; ruleVersion: number; reason: string }
   | { status: 'notPermittedAtOutlet'; reason: string }
   | { status: 'notClassified'; reason: string }
@@ -32,11 +33,16 @@ export function activeRuleVersion(
 
 export function productEligibility(input: {
   productId: string
+  /** The product's catalogue lifecycle: only Active products are sellable (spec §6.2, §6.5). */
+  productLifecycle: ProductLifecycle
   premises: Pick<Premises, 'category'>
   ruleVersions: ReadonlyArray<RuleVersion>
   online: boolean
   at: Date
 }): Eligibility {
+  if (input.productLifecycle !== 'Active') {
+    return { status: 'notActive', reason: `The product is ${input.productLifecycle} in the catalogue, not Active. Owner access is not an override.` }
+  }
   const rule = activeRuleVersion(input.ruleVersions, input.productId, input.at)
   if (!rule) {
     return { status: 'notClassified', reason: 'No approved rule version is in force. Owner access is not an override.' }
