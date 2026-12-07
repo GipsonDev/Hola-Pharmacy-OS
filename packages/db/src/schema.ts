@@ -63,6 +63,50 @@ export const stockLocations = pgTable('stock_locations', {
   sellable: boolean('sellable').notNull(),
 })
 
+// 0001, 0019: the master catalogue (spec §6; Step 2.1)
+export const masterProducts = pgTable('master_products', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  genericName: text('generic_name').notNull(),
+  brandName: text('brand_name'),
+  strength: text('strength'),
+  dosageForm: text('dosage_form'),
+  route: text('route'),
+  manufacturer: text('manufacturer'),
+  registrationReference: text('registration_reference'),
+  lifecycle: text('lifecycle').$type<'Draft' | 'Reviewed' | 'Approved' | 'Active' | 'Suspended' | 'Withdrawn'>().notNull(),
+  baseUnit: text('base_unit').notNull(),
+  productNumber: bigint('product_number', { mode: 'number' }).notNull().unique(),
+  category: text('category').$type<'Medicine' | 'Medical supply' | 'Cosmetic' | 'Other'>().notNull(),
+  storage: text('storage'),
+  demo: boolean('demo').notNull(),
+  revision: integer('revision').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  reviewedBy: uuid('reviewed_by'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  approvedBy: uuid('approved_by'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  suspendedBy: uuid('suspended_by'),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspendedAs: text('suspended_as').$type<'Owner' | 'Pharmacist'>(),
+})
+
+// 0001, 0019: packs with factors in base units; GTIN as supplied, internal code separate (§6.3)
+export const productPacks = pgTable('product_packs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  code: text('code').notNull(),
+  label: text('label').notNull(),
+  factor: integer('factor').notNull(),
+  gtin: text('gtin'),
+  internalCode: text('internal_code').notNull(),
+  retiredOn: date('retired_on'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 export const stockBatches = pgTable('stock_batches', {
   id: uuid('id').primaryKey().defaultRandom(),
   organizationId: uuid('organization_id').notNull(),

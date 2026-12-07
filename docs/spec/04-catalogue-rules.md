@@ -27,3 +27,12 @@
  6.5 Product lifecycle
  Draft → reviewed → approved → active → suspended/withdrawn. Branch custom products remain drafts until central
  review. Catalogue edits must not silently rewrite historic transaction descriptions or units.
+
+## As built (Phase 2 Step 2.1, decided 7 Dec 2026)
+
+- **Who:** the Owner or a pharmacist approver (a Superintendent / PIC with a verified, unexpired Pharmacist credential, [ADR 0012](../decisions/0012-catalogue-data-steward.md)) creates and edits products. One pharmacist reviews and approves, as two recorded steps. Only the Owner makes an Approved product Active. The Owner or a pharmacist suspends or withdraws, with a reason; a pharmacist's suspension is lifted only by a pharmacist, the Owner's only by the Owner. Every staff member reads the catalogue. Withdrawn is final.
+- **Moves:** Draft → Reviewed → Approved → Active ⇄ Suspended; Reviewed → Draft (sent back); any state → Withdrawn. A review or approval names the product revision its maker saw; a product changed since is refused.
+- **Freeze:** from Approved on, the generic name, strength, dosage form, route, base unit and every pack factor are fixed (enforced in the database, migration 0019). Labels, GTINs, brand, manufacturer, storage and category still change, audited. Only a pharmacist adds a pack to an approved product. A changed factor means retiring the pack and adding a new one; a clinical correction means withdrawing the product and creating a new one. Editing a Reviewed product's clinical details or packs sends it back to Draft.
+- **Packs (§6.4, AC-09):** factors are whole base units; exactly one pack is the base unit (factor 1); no two packs have the same size; each pack holds a whole number of the next smaller one (box of 10 strips of 10 tablets), so breaking a pack gives whole units of the same batch. Fractional base units are not used: choose a base unit small enough (tablet, ml, g). Packs are retired, never deleted.
+- **Identity (§6.3):** a GTIN is stored exactly as supplied (8, 12, 13 or 14 digits with a valid check digit) and identifies one pack in use within the organization. The internal code is generated (`P000123-BOX`) and is never all digits, so it cannot be taken for a GTIN.
+- **Sellable:** only an Active product passes `productEligibility`; the rule version, assortment, price and batch checks come after (Steps 2.2–2.5).

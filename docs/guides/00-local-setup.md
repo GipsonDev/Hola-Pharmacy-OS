@@ -96,6 +96,12 @@ Whoever runs the command knows the first password until the Owner changes it. In
 - Run it on a trusted administration host with `NODE_ENV=production`, `DATABASE_URL` from the secret store and the production `AUDIT_HMAC_KEY` (production also checks the password against known breaches).
 - Then run `pnpm --filter @hola/api audit:verify --org <organization id>` and keep the printed chain head outside the database.
 
+**Demo catalogue (development only).** To try the catalogue screens, seed one fictional product with a box → strip → tablet hierarchy (labelled demo, left in Draft; refused when `NODE_ENV=production`; running it again changes nothing):
+
+```bash
+pnpm --filter @hola/api seed:demo-catalogue --login-code hola
+```
+
 The login code (2–12 lowercase letters or digits) begins every login of the organization (`<login code>.<staff number>`), so staff numbers only need to be unique within it. It can never change afterwards, so choose it carefully.
 
 **Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):

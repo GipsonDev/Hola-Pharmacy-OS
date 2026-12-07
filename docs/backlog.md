@@ -114,6 +114,10 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 ## Phase 2 — Catalogue, rules & ledger (14 Dec 2026 – 15 Jan 2027) · Gate G2
 
 - [ ] Master products, packs with box → strip → tablet hierarchy and pack-break sales **[Make Prompt 4 done in prototype; build for real]** (AC-09)
+  - [x] PR A (Step 2.1): migration 0019, catalogue rules (`packProblems`, `packLadder`, `gtinProblem`, `catalogueRights`, `lifecycleMoves`; `productEligibility` refuses a product that is not Active), API under `/v1/catalogue`, demo seed command. Decided 7 Dec 2026: one pharmacist reviews and approves as two steps; only the Owner activates; the Owner or a pharmacist suspends or withdraws (a pharmacist's suspension is lifted only by a pharmacist); clinical details and pack factors frozen from Approved on (spec 04, "As built")
+  - [ ] PR B: Catalogue screens (list and search, create with pack rows and the pack line, product detail with packs, history and lifecycle actions; Demo badge; English and Kiswahili); add the `catalogue.*` actions to the audit screen's action filter
+  - [ ] Ask the superintendent pharmacist (catalogue steward): are the product categories (Medicine, Medical supply, Cosmetic, Other) right, and which clinical fields must be frozen after approval (today: generic name, strength, dosage form, route, base unit; brand and manufacturer stay editable)?
+  - [ ] Sales must keep the product description and pack as sold (spec §6.5: catalogue edits never rewrite history): snapshot them on the sale line (Phase 4, Step 4.1)
 - [ ] Regulatory rule versions with pharmacist approval, effective dates, source; historic sales keep their version (AC-05, AC-06)
 - [ ] Premises assortment, price lists with effective dates, TRA tax codes (V2.1 §3)
 - [ ] Batches, posting service for movements, nightly drift check, counts with approval (AC-14)

@@ -208,7 +208,7 @@ describe('product eligibility (AC-05, AC-06)', () => {
   })
   it('an ADDO cannot sell a product outside its ruleset, whatever the stock', () => {
     expect(
-      productEligibility({ productId: 'amox', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
+      productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
         .status,
     ).toBe('notPermittedAtOutlet')
   })
@@ -216,6 +216,7 @@ describe('product eligibility (AC-05, AC-06)', () => {
     expect(
       productEligibility({
         productId: 'amox',
+        productLifecycle: 'Active',
         premises: { category: 'Retail Pharmacy' },
         ruleVersions: [rule({ status: 'Pending review' })],
         online: true,
@@ -224,9 +225,16 @@ describe('product eligibility (AC-05, AC-06)', () => {
     ).toBe('notClassified')
   })
   it('prescription medicines need review online and are blocked offline', () => {
-    const base = { productId: 'amox', premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule()], at: AT }
+    const base = { productId: 'amox', productLifecycle: 'Active' as const, premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule()], at: AT }
     expect(productEligibility({ ...base, online: true }).status).toBe('prescriptionRequired')
     expect(productEligibility({ ...base, online: false }).status).toBe('blockedOffline')
+  })
+  it('only an Active product is sellable, whatever its rule version (spec §6.5)', () => {
+    for (const productLifecycle of ['Draft', 'Reviewed', 'Approved', 'Suspended', 'Withdrawn'] as const) {
+      expect(
+        productEligibility({ productId: 'amox', productLifecycle, premises: { category: 'Retail Pharmacy' }, ruleVersions: [rule({ prescriptionRequired: false })], online: true, at: AT }).status,
+      ).toBe('notActive')
+    }
   })
   it('uses the latest approved version in force on the date', () => {
     const versions = [rule({ version: 1 }), rule({ version: 2, effectiveFrom: '2027-01-01' })]
