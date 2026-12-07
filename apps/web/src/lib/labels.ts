@@ -7,6 +7,8 @@ import {
   LOCATION_KIND_LABELS,
   OBLIGATION_KIND_LABELS,
   PREMISES_CATEGORY_LABELS,
+  PRODUCT_CATEGORY_LABELS,
+  PRODUCT_LIFECYCLE_LABELS,
   READINESS_MESSAGES,
   type AppRole,
   type CredentialDesignation,
@@ -16,6 +18,8 @@ import {
   type LocationKind,
   type ObligationKind,
   type PremisesCategory,
+  type ProductCategory,
+  type ProductLifecycle,
 } from '@hola/domain'
 import i18next from '../i18n/index.ts'
 import { useLanguage, type Language } from '../i18n/index.ts'
@@ -37,6 +41,8 @@ export function useLabels() {
     role: (r: AppRole) => pick(APP_ROLE_LABELS[r], r),
     designation: (d: CredentialDesignation) => pick(CREDENTIAL_DESIGNATION_LABELS[d], d),
     credentialStatus: (s: CredentialStatus) => pick(CREDENTIAL_STATUS_LABELS[s], s),
+    lifecycle: (l: ProductLifecycle) => pick(PRODUCT_LIFECYCLE_LABELS[l], l),
+    productCategory: (c: ProductCategory) => pick(PRODUCT_CATEGORY_LABELS[c], c),
     readiness: (code: string) => pick(READINESS_MESSAGES[code], code),
     error: (e: unknown) => errorText(e, lng),
   }

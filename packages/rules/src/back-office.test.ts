@@ -8,19 +8,20 @@ const as = (...assignments: Array<[string, string | null]>) => ({
 
 describe('back-office navigation (Step 1.8)', () => {
   it('an Owner sees every section', () => {
-    expect(backOfficeSections(as(['Owner', null]))).toEqual(['home', 'organization', 'premises', 'people', 'audit'])
+    expect(backOfficeSections(as(['Owner', null]))).toEqual(['home', 'organization', 'premises', 'catalogue', 'people', 'audit'])
   })
   it('a General Manager sees structure, their premises, staff and their premises\' audit log', () => {
-    expect(backOfficeSections(as(['General Manager', 'p1']))).toEqual(['home', 'organization', 'premises', 'people', 'audit'])
+    expect(backOfficeSections(as(['General Manager', 'p1']))).toEqual(['home', 'organization', 'premises', 'catalogue', 'people', 'audit'])
   })
   it('a Superintendent / PIC sees their premises (activation, Compliance Register), nothing else', () => {
-    expect(backOfficeSections(as(['Superintendent / PIC', 'p1']))).toEqual(['home', 'premises'])
+    expect(backOfficeSections(as(['Superintendent / PIC', 'p1']))).toEqual(['home', 'premises', 'catalogue'])
   })
   it('a System Administrator sees the audit log but no business screens', () => {
-    expect(backOfficeSections(as(['System Administrator', null]))).toEqual(['home', 'audit'])
+    expect(backOfficeSections(as(['System Administrator', null]))).toEqual(['home', 'catalogue', 'audit'])
   })
   it('counter staff see only the home page', () => {
-    for (const role of ['PharmTech', 'Inventory Officer', 'Cashier']) expect(backOfficeSections(as([role, 'p1']))).toEqual(['home'])
+    for (const role of ['PharmTech', 'Inventory Officer', 'Cashier']) expect(backOfficeSections(as([role, 'p1']))).toEqual(['home', 'catalogue'])
+    expect(backOfficeSections({ userId: 'u', assignments: [] })).toEqual(['home'])
   })
 })
 

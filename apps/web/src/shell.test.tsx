@@ -54,7 +54,7 @@ describe('the shell', () => {
     signedInAs(me())
     await open('/')
     const nav = await screen.findByRole('navigation', { name: 'Main menu' })
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Overview'])
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Overview', 'Catalogue'])
     const selector = (await screen.findByLabelText('Premises')) as HTMLSelectElement
     expect(selector.disabled).toBe(true)
     expect(selector.value).toBe(P1.id)
@@ -87,7 +87,7 @@ describe('the shell', () => {
     signedInAs(me({ roles: ['Owner'], assignments: [{ role: 'Owner', premisesId: null }], mfa: { required: true, enabled: true } }), [P1, P2])
     await open('/organization')
     const nav = await screen.findByRole('navigation', { name: 'Main menu' })
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Overview', 'Organization setup', 'Premises', 'People', 'Audit log'])
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Overview', 'Organization setup', 'Premises', 'Catalogue', 'People', 'Audit log'])
     expect(await screen.findByRole('heading', { name: 'Organization setup' })).toBeTruthy()
     expect(((await screen.findByLabelText('Premises')) as HTMLSelectElement).disabled).toBe(false)
   })
@@ -99,7 +99,7 @@ describe('the shell', () => {
     const before = document.body.textContent
     fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'sw' } })
     const nav = await screen.findByRole('navigation', { name: 'Menyu kuu' })
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Muhtasari', 'Mipangilio ya taasisi', 'Matawi', 'Wafanyakazi', 'Kumbukumbu za ukaguzi'])
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Muhtasari', 'Mipangilio ya taasisi', 'Matawi', 'Orodha ya bidhaa', 'Wafanyakazi', 'Kumbukumbu za ukaguzi'])
     expect(document.documentElement.lang).toBe('sw')
     expect(localStorage.getItem('hola.language')).toBe('sw')
     // No English text from the shell is left (names, codes and the product name are not translated).

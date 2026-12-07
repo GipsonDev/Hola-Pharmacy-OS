@@ -4,6 +4,7 @@ import { Card, CardContent } from '../components/ui/card.tsx'
 import { useT } from '../i18n/index.ts'
 import { access, useMe, usePremises } from '../lib/premises.tsx'
 import { AuditLog } from './audit.tsx'
+import { CatalogueList, ProductDetail } from './catalogue.tsx'
 import { CredentialsSection } from './credentials.tsx'
 import { OrganizationSetup } from './organization.tsx'
 import { PeopleList, PersonDetail } from './people.tsx'
@@ -79,6 +80,16 @@ export const PeoplePage = () => (
 export const PersonPage = ({ userId }: { userId: string }) => (
   <Page section="people">
     <PersonDetail userId={userId} />
+  </Page>
+)
+export const CataloguePage = () => (
+  <Page section="catalogue">
+    <CatalogueList />
+  </Page>
+)
+export const ProductPage = ({ productId }: { productId: string }) => (
+  <Page section="catalogue">
+    <ProductDetail productId={productId} />
   </Page>
 )
 export const AuditPage = () => (
