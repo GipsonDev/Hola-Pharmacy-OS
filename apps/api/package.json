@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "audit:verify": "tsx src/audit-verify.ts",
+    "create-owner": "tsx src/create-owner.ts",
     "typecheck": "tsc -p .",
     "test": "vitest run --exclude '**/*.db.test.ts'",
     "test:db": "vitest run .db.test.ts --no-file-parallelism --test-timeout=30000 --hook-timeout=120000"
