@@ -1,6 +1,40 @@
 # Build backlog
 
-Phases and gates follow the roadmap (pilot go-live target 2 August 2027). Each task is sized for one or a few Claude Code sessions: plan → failing tests → implement → reviewer subagent → PR. Tick items as they merge.
+Phases and gates follow the roadmap. **Pilot go-live target: Monday 7 June 2027** (re-planned 7 Dec 2026 for solo pace; was 2 August 2027). Each task is sized for one or a few Claude Code sessions: plan → failing tests → implement → reviewer subagent → PR. Tick items as they merge.
+
+## Pace and re-plan (Step 1.9, 7 Dec 2026)
+
+**Measured pace (Phase 1, merged PRs #12–#25, 2–7 Dec 2026):** Steps 1.2–1.8 took 4 working days (2, 3, 6 and 7 Dec). A single-PR step (1.3–1.7) took 1.5–4 hours from plan to merge. A step split into several PRs (1.2 in three, 1.8 in four plus the first-Owner command) took about one working day. Average: about 0.6 working day per step.
+
+**Planning assumptions for Phases 2–6:**
+
+- Solo, about 4 working days a week, which matches the Phase 1 weeks. No work from 24 Dec 2026 to 3 Jan 2027.
+- About 1 working day per step in Phases 2–4, and about 1.5 in Phase 5. That is roughly twice the Phase 1 average, because these steps touch the ledger, money and sync: more tests, two reviewers, and longer manual checks by you.
+- A Phase 1 step slipped by a day at most, but a gate check or an outside dependency can slip by a week. The buffer sits at the gates.
+- Phases 3 and 4 run one after the other, not in parallel, because one person builds both.
+
+| Phase | Steps | Dates | Outside dependency on the critical path |
+|---|---|---|---|
+| 1 Foundation | 1.1–1.9 | gate by 11 Dec 2026 | none |
+| 2 Catalogue, rules & ledger · G2 | 5 | 14 Dec 2026 – 15 Jan 2027 | none (tax codes built on provisional ADR 0008) |
+| 3 Procurement & transfers | 6 | 18 Jan – 12 Feb 2027 | hardware tests done by 29 Jan |
+| 4 POS & dispensing, online | 5 | 15 Feb – 12 Mar 2027 | user sessions done by 12 Feb; Snippe sandbox by 1 Mar |
+| 5 Offline POS & sync · G3 | 5 | 15 Mar – 16 Apr 2027 | none |
+| 6 Hardening & migration | 5 | 19 Apr – 4 Jun 2027 | pen test booked by 15 Mar for the week of 3 May; migration exports by 16 Apr; PDPC registration by 21 May; EFDs at pilot counters by 28 May |
+| **Pilot go-live** | | **Mon 7 Jun 2027** | |
+
+Phase 6 is the longest phase with the least code. Most of its time goes to the pen test and fixing what it finds, the restore drill, migration dry runs, and training. The go-live date depends more on these outside dates than on build pace.
+
+**To keep an earlier date (go-live Monday 17 May 2027):** move these four items to Release 2. Together they save about 3 weeks of build. None of them is needed to sell safely at two pilot branches. **This is a proposal, not yet decided.**
+
+1. **Snippe collection (Step 4.4).** At the pilot, cashiers take cash and record mobile-money payments by hand. A typed reference stays an unverified claim (non-negotiable 10). Saves about 1.5 weeks: signed webhooks, the status fallback and the pg-boss queue.
+2. **Supplier invoices, 3-way match and payables (Step 3.3).** Finance keeps its current process during the pilot. Goods receipt still checks invoice quantity and price. Saves about 1 week.
+3. **Batch labels and the print-agent label flow (Step 3.5).** Branches use the supplier's labels; receipts still print. The hardware tests are still needed for the scanner and receipt printer before Step 4.1. Saves about 3 days.
+4. **Recovery of queued events from a broken terminal (Phase 5).** Support handles a broken terminal by hand during the pilot. Saves about 2 days.
+
+Moving them also needs the pen test to start by 19 Apr and PDPC registration done by 30 Apr. If either cannot happen, 7 June stands.
+
+**Keep in the pilot:** recalls, cold chain, transfers, shifts, the offline tests and the load test. They protect patients, stock or cash, or they are gate criteria.
 
 Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype stopped at Prompt 4).
 
@@ -27,7 +61,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Prototype tests with three cashiers and the superintendent pharmacist (Make prototype as of Prompt 4) (deferred 2 Dec 2026: blocker at the top of Phase 4)
 - [ ] Export current product, stock and supplier data to size migration (deferred 2 Dec 2026: blocker at the top of Phase 6)
 
-## Phase 1 — Foundation (to 26 Feb 2027)
+## Phase 1 — Foundation (steps merged 2–7 Dec 2026; gate by 11 Dec 2026)
 
 - [ ] ADR 0004: authentication (library choice, sessions, MFA for Owner, device enrolment and offline tokens)
 - [ ] Postgres-backed `SyncStore` and repositories; API connects as a non-superuser role
@@ -74,7 +108,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] "Viewing as" role switcher from the prototype, for demos only in non-production (not built in Step 1.8)
 - [ ] Back office: load Inter as a self-hosted font file (the prototype's typeface; the shell falls back to the system font until then), and split the bundle when screens grow (one 500 kB+ chunk today)
 
-## Phase 2 — Catalogue, rules & ledger (to 9 Apr 2027) · Gate G2
+## Phase 2 — Catalogue, rules & ledger (14 Dec 2026 – 15 Jan 2027) · Gate G2
 
 - [ ] Master products, packs with box → strip → tablet hierarchy and pack-break sales **[Make Prompt 4 done in prototype; build for real]** (AC-09)
 - [ ] Regulatory rule versions with pharmacist approval, effective dates, source; historic sales keep their version (AC-05, AC-06)
@@ -82,9 +116,9 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Batches, posting service for movements, nightly drift check, counts with approval (AC-14)
 - [ ] Inventory screen with Physical / Available / Reserved / Quarantined / Expired columns **[Make Prompt 8]** (AC-07)
 
-## Phase 3 — Procurement & transfers (to 21 May 2027)
+## Phase 3 — Procurement & transfers (18 Jan – 12 Feb 2027)
 
-- [ ] **BLOCKER before Step 3.5 (labels and printing):** run the Phase 0 hardware tests ([docs/guides/hardware-test.md](guides/hardware-test.md)) and record ADR 0005-counter-hardware
+- [ ] **BLOCKER before Step 3.5 (labels and printing):** run the Phase 0 hardware tests ([docs/guides/hardware-test.md](guides/hardware-test.md)) and record ADR 0005-counter-hardware, by 29 Jan 2027
 
 - [ ] Suppliers, POs, approval (no stock effect) (AC-10)
 - [ ] Goods receipt with several batches per line, GTIN scan, invoice quantity/price check **[Make Prompt 7]** (AC-10)
@@ -93,9 +127,9 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Labels with expiry and per-batch internal codes, reprint audit, print agent integration **[Make Prompt 9 §3]**
 - [ ] Recall: block → locate across premises → quarantine/return → disposal evidence **[Make Prompt 9 §5]** (AC-15); cold-chain excursions (AC-16)
 
-## Phase 4 — POS & dispensing, online (to 28 May 2027, parallel with Phase 3)
+## Phase 4 — POS & dispensing, online (15 Feb – 12 Mar 2027, after Phase 3)
 
-- [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 user sessions ([docs/guides/usability-test-plan.md](guides/usability-test-plan.md)) and add the findings to this backlog
+- [ ] **BLOCKER before Step 4.1 (counter sale):** run the Phase 0 user sessions ([docs/guides/usability-test-plan.md](guides/usability-test-plan.md)) and add the findings to this backlog, by 12 Feb 2027
 
 - [ ] POS screen: premises/register gate, eligibility badges before stock, FEFO, UoM, discounts, receipts (AC-08, AC-17)
 - [ ] Prescriptions: capture → PIC review with verified credential → dispensing record with batch and rule version; refusal path **[Make Prompt 5]**
@@ -103,7 +137,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Split tender and Snippe mobile-money collection behind a payment-provider adapter (USSD push, signed webhooks, status fallback; provider calls through the pg-boss queue); tenders unverified until confirmed (ADR 0009) **[Make Prompt 9 §1]** (AC-25)
 - [ ] Shifts: opening float, close and count, variance review
 
-## Phase 5 — Offline POS & sync (to 2 Jul 2027) · Gate G3
+## Phase 5 — Offline POS & sync (15 Mar – 16 Apr 2027) · Gate G3
 
 - [ ] Catalogue/price/rule cache with age policy; restricted items blocked when stale (AC-21)
 - [ ] Sync loop with backoff, Sync Centre screen, conflict review queue (AC-22, AC-23)
@@ -113,18 +147,18 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Offline login tokens, revocation on reconnect (AC-20)
 - [ ] Playwright: browser restart, power cut mid-checkout, 72 h offline, 2,000-event backlog (AC-19, AC-24)
 
-## Phase 6 — Hardening & migration (to 30 Jul 2027)
+## Phase 6 — Hardening & migration (19 Apr – 4 Jun 2027; pilot go-live 7 Jun 2027)
 
-- [ ] **BLOCKER before Step 6.4 (migration tooling):** put the current system's exports in `migration-samples/` (gitignored) and write `docs/guides/migration-findings.md` (Phase 0 step 0.4)
+- [ ] **BLOCKER before Step 6.4 (migration tooling):** put the current system's exports in `migration-samples/` (gitignored) and write `docs/guides/migration-findings.md` (Phase 0 step 0.4), by 16 Apr 2027
 
-- [ ] External penetration test; privacy review (AC-28)
+- [ ] External penetration test (book by 15 Mar 2027 for the week of 3 May); privacy review (AC-28)
 - [ ] Backup and restore drill within RPO/RTO (AC-29)
 - [ ] Load test against the V2.1 targets
 - [ ] Migration dry run per pilot branch; SOPs and training in Kiswahili
 - [ ] Fiscal arrangement in place for pilot counters (EFD per ADR 0007, unless replaced)
-- [ ] PDPC data-controller registration done (ADR 0010)
+- [ ] PDPC data-controller registration done, by 21 May 2027 (ADR 0010)
 
-## Release 2 — in parallel (7 Jun – 3 Sep 2027)
+## Release 2 — after pilot go-live (7 Jun – 3 Sep 2027)
 
 - [ ] Wholesale premises, customers with verification, quotations, credit limits, invoices, partial payments, ageing **[Make Prompt 9 §4]**
 - [ ] Snippe settlement reconciliation (daily match, fees, mismatch review queue); collection itself is built in Phase 4 (ADR 0009)
