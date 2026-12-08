@@ -69,6 +69,7 @@ const pharmacist = () =>
 function productApi(p: Product, after?: (body: unknown) => Product) {
   routes[`${C}/products/${ID}`] = () => json(200, p)
   routes[`${C}/products/${ID}/lifecycle`] = (_m, body) => json(200, after ? after(body) : p)
+  routes[`${C}/products/${ID}/rule-versions`] = () => json(200, { versions: [], inForceId: null, today: '2026-12-08' })
 }
 
 describe('catalogue screens (Step 2.1, AC-09)', () => {

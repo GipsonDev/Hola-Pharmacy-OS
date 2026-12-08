@@ -1,4 +1,4 @@
-import type { ProductCategory, ProductLifecycle } from '@hola/domain'
+import type { PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus } from '@hola/domain'
 import { api } from './api.ts'
 
 /** Shapes of /v1/catalogue (Phase 2 Step 2.1). The API decides what the caller may do; screens only show it. */
@@ -63,6 +63,8 @@ export type NewPack = { code: string; label: string; factor: number; gtin: strin
 export const CATALOGUE_LIST = ['catalogue']
 export const productKey = (id: string) => ['catalogue', 'product', id]
 export const productKeys = (id: string) => [productKey(id), CATALOGUE_LIST]
+/** Under the product's key, so any change to the product reloads its rule versions too. */
+export const rulesKey = (id: string) => [...productKey(id), 'rules']
 
 const C = '/v1/catalogue'
 const enc = encodeURIComponent
@@ -84,7 +86,50 @@ export const catalogue = {
     api<Product>(`${C}/products/${enc(id)}/packs/${enc(packId)}`, { method: 'PATCH', body: b }),
   retirePack: (id: string, packId: string, reason: string) => api<Product>(`${C}/products/${enc(id)}/packs/${enc(packId)}/retire`, { body: { reason } }),
   move: (id: string, b: { to: ProductLifecycle; revision: number; reason?: string }) => api<Product>(`${C}/products/${enc(id)}/lifecycle`, { body: b }),
+  rules: (id: string) => api<RuleVersionList>(`${C}/products/${enc(id)}/rule-versions`),
+  addRule: (id: string, b: RuleVersionContent) => api<RuleVersionView>(`${C}/products/${enc(id)}/rule-versions`, { body: b }),
+  updateRule: (id: string, versionId: string, b: Partial<RuleVersionContent> & { revision: number }) =>
+    api<RuleVersionView>(`${C}/products/${enc(id)}/rule-versions/${enc(versionId)}`, { method: 'PATCH', body: b }),
+  moveRule: (id: string, versionId: string, b: { to: RuleVersionStatus; revision: number; reason?: string }) =>
+    api<RuleVersionView>(`${C}/products/${enc(id)}/rule-versions/${enc(versionId)}/status`, { body: b }),
 }
+
+/** Shapes of /v1/catalogue/products/:id/rule-versions (Phase 2 Step 2.2). */
+export type RuleVersionContent = {
+  permittedCategories: PremisesCategory[]
+  prescriptionRequired: boolean
+  controlled: boolean
+  sourceReference: string
+  sourceAuthority: string | null
+  /** YYYY-MM-DD */
+  sourceCheckedOn: string | null
+  /** YYYY-MM-DD */
+  effectiveFrom: string
+  /** YYYY-MM-DD, the first day it no longer applies */
+  effectiveTo: string | null
+}
+export type RuleVersionView = RuleVersionContent & {
+  id: string
+  productId: string
+  version: number
+  status: RuleVersionStatus
+  demo: boolean
+  revision: number
+  createdBy: string | null
+  createdAt: string
+  updatedAt: string
+  submittedBy: string | null
+  submittedAt: string | null
+  approvedBy: string | null
+  approvedAt: string | null
+  suspendedBy: string | null
+  suspendedAt: string | null
+  allowed: { edit: boolean; moves: RuleVersionStatus[] }
+}
+export type RuleVersionList = { versions: RuleVersionView[]; inForceId: string | null; today: string }
+
+/** Badge tone of a rule version: only Approved applies. */
+export const ruleTone = (s: RuleVersionStatus) => (s === 'Approved' ? 'good' : s === 'Suspended' ? 'bad' : 'warn')
 
 /** Badge tone of a lifecycle state: only Active sells. */
 export const lifecycleTone = (l: ProductLifecycle) =>
