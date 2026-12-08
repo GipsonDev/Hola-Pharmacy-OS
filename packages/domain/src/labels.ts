@@ -3,7 +3,7 @@
  * back office and POS (screens). The Kiswahili is a DRAFT: have a native speaker check it before
  * the pilot.
  */
-import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus } from './types.ts'
+import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus, TaxCode } from './types.ts'
 
 export type Lang = 'en' | 'sw'
 export type Label = Readonly<Record<Lang, string>>
@@ -167,6 +167,27 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     sw: 'Toleo lililoidhinishwa limepangwa kuanza baadaye na hili lingelifuta. Lisimamishe kwanza, au anzisha toleo hili siku yake ya kwanza au baadaye',
   },
   rule_checked_in_future: { en: 'The date the source was checked cannot be in the future', sw: 'Tarehe ambayo chanzo kilikaguliwa haiwezi kuwa ya baadaye' },
+  price_not_whole: { en: 'A price is a whole number of shillings', sw: 'Bei ni idadi kamili ya shilingi' },
+  price_not_positive: { en: 'Give a price above zero', sw: 'Weka bei iliyo juu ya sifuri' },
+  price_too_high: { en: 'This price is too high: check the amount', sw: 'Bei hii ni kubwa mno: hakiki kiasi' },
+  price_effective_from_past: { en: 'A price starts today or later: past prices are never changed', sw: 'Bei huanza leo au baadaye: bei za zamani hazibadilishwi kamwe' },
+  price_follows_needs_premises: {
+    en: 'Only a premises price can go back to the organization price, and it then has no amount',
+    sw: 'Bei ya tawi pekee ndiyo inaweza kurudi kwenye bei ya taasisi, na haina kiasi',
+  },
+  price_started: { en: 'This price has already started: add a new price instead', sw: 'Bei hii imeshaanza: weka bei mpya badala yake' },
+  price_entry_not_found: { en: 'Price not found', sw: 'Bei haikupatikana' },
+  assortment_level_not_whole: { en: 'Stock levels are whole numbers, zero or more', sw: 'Viwango vya stoo ni namba kamili, sifuri au zaidi' },
+  assortment_levels_order: {
+    en: 'Stock levels must be in order: minimum ≤ reorder point < maximum, and the maximum above zero',
+    sw: 'Viwango vya stoo vifuate mpangilio: kiwango cha chini ≤ kiwango cha kuagiza < kiwango cha juu, na cha juu kiwe zaidi ya sifuri',
+  },
+  assortment_exists: { en: 'This premises already has this product: change it in the list', sw: 'Tawi hili tayari lina bidhaa hii: ibadilishe kwenye orodha' },
+  assortment_not_found: { en: 'This premises does not have this product', sw: 'Tawi hili halina bidhaa hii' },
+  assortment_changed: {
+    en: 'This product\'s settings at the premises changed since you opened them; check them again before continuing',
+    sw: 'Mipangilio ya bidhaa hii katika tawi imebadilika tangu ulipoifungua; ikague tena kabla ya kuendelea',
+  },
   pack_not_whole_multiple: {
     en: 'Each pack must hold a whole number of the next smaller pack, so it can be broken without leftovers',
     sw: 'Kila kifungashio kiwe na idadi kamili ya kifungashio kidogo kinachofuata, ili kifunguliwe bila mabaki',
@@ -180,6 +201,14 @@ export const PRODUCT_LIFECYCLE_LABELS: Readonly<Record<ProductLifecycle, Label>>
   Active: { en: 'Active', sw: 'Inatumika' },
   Suspended: { en: 'Suspended', sw: 'Imesimamishwa' },
   Withdrawn: { en: 'Withdrawn', sw: 'Imeondolewa' },
+}
+
+export const TAX_CODE_LABELS: Readonly<Record<TaxCode, Label>> = {
+  A: { en: 'A: standard rate (18%)', sw: 'A: kiwango cha kawaida (18%)' },
+  B: { en: 'B: special rate', sw: 'B: kiwango maalum' },
+  C: { en: 'C: zero-rated', sw: 'C: kiwango sifuri' },
+  D: { en: 'D: exempt', sw: 'D: msamaha' },
+  E: { en: 'E: not subject to VAT', sw: 'E: haitozwi VAT' },
 }
 
 export const PRODUCT_CATEGORY_LABELS: Readonly<Record<ProductCategory, Label>> = {

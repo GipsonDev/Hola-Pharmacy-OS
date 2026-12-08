@@ -21,7 +21,7 @@ const rule = (over: Partial<RuleVersion> = {}): RuleVersion => ({
 })
 const at = (day: string) => new Date(`${day}T09:00:00+03:00`)
 const eligibility = (ruleVersions: RuleVersion[], category: 'Retail Pharmacy' | 'ADDO' = 'Retail Pharmacy', day = TODAY, online = true) =>
-  productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category }, ruleVersions, online, at: at(day) })
+  productEligibility({ inAssortment: true, productId: 'amox', productLifecycle: 'Active', premises: { category }, ruleVersions, online, at: at(day) })
 
 describe('AC-05: the rule version in force decides, by date and premises', () => {
   it('the latest version whose dates cover the day applies; a later one only from its first day', () => {

@@ -96,3 +96,7 @@ export type ProductLifecycle = (typeof PRODUCT_LIFECYCLES)[number]
 
 export const PRODUCT_CATEGORIES = ['Medicine', 'Medical supply', 'Cosmetic', 'Other'] as const
 export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number]
+
+/** TRA VAT tax codes (V2.1 §3, ADR 0008): A standard 18%, B special, C zero-rated, D exempt, E non-VAT. */
+export const TAX_CODES = ['A', 'B', 'C', 'D', 'E'] as const
+export type TaxCode = (typeof TAX_CODES)[number]

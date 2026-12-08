@@ -104,6 +104,10 @@ async function activeProduct(): Promise<string> {
     const { revision } = (await call('GET', `${P}/${id}`, { jar: jars.owner_a! })).json() as { revision: number }
     expect((await call('POST', `${P}/${id}/lifecycle`, { jar: jars[who]!, body: { to, revision } })).statusCode).toBe(200)
   }
+  // Both premises stock it (Step 2.3: a product not in a premises' assortment is never sold there).
+  for (const premises of [ids.retail_a!, ids.addo_a!]) {
+    await owner`insert into premises_assortments (organization_id, premises_id, product_id, created_by) values (${ids.org_a!}, ${premises}, ${id}, ${ids.user_owner_a!})`
+  }
   return id
 }
 const content = (over: object = {}) => ({
@@ -274,7 +278,7 @@ describe('demo seed (Step 2.2)', () => {
     expect(l.versions).toHaveLength(1)
     expect(l.versions[0]).toMatchObject({ status: 'Pending review', demo: true, sourceReference: expect.stringContaining('pharmacist to confirm'), allowed: { moves: ['Draft'] } })
     expect(((await move('pharm_a', first.productId, l.versions[0]!.id, 'Approved')).json() as Err).error.code).toBe('lifecycle_move_not_allowed')
-    expect(await seedDemoCatalogue(owner, { loginCode: o!.login_code as string })).toEqual({ productId: first.productId, created: false, ruleVersionCreated: false })
+    expect(await seedDemoCatalogue(owner, { loginCode: o!.login_code as string })).toEqual({ productId: first.productId, created: false, ruleVersionCreated: false, assortmentAdded: 0, pricesAdded: 0 })
   })
 })
 

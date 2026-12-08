@@ -91,6 +91,10 @@ export const masterProducts = pgTable('master_products', {
   suspendedBy: uuid('suspended_by'),
   suspendedAt: timestamp('suspended_at', { withTimezone: true }),
   suspendedAs: text('suspended_as').$type<'Owner' | 'Pharmacist'>(),
+  // 0021: TRA tax code (ADR 0008); provisional until confirmed by the Owner
+  taxCode: text('tax_code').$type<'A' | 'B' | 'C' | 'D' | 'E'>().notNull(),
+  taxCodeConfirmedBy: uuid('tax_code_confirmed_by'),
+  taxCodeConfirmedAt: timestamp('tax_code_confirmed_at', { withTimezone: true }),
 })
 
 // 0001, 0019: packs with factors in base units; GTIN as supplied, internal code separate (§6.3)
@@ -133,6 +137,41 @@ export const regulatoryRuleVersions = pgTable('regulatory_rule_versions', {
   approvedAt: timestamp('approved_at', { withTimezone: true }),
   suspendedBy: uuid('suspended_by'),
   suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+})
+
+// 0021: which products a premises stocks, with optional stock levels in base units (spec §6.2, V2.1 §7)
+export const premisesAssortments = pgTable('premises_assortments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  active: boolean('active').notNull(),
+  minQty: integer('min_qty'),
+  reorderPoint: integer('reorder_point'),
+  maxQty: integer('max_qty'),
+  revision: integer('revision').notNull(),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0021: price per pack in whole TZS, organization-wide (premises_id null) or per premises; never changed (V2.1 §3)
+export const priceEntries = pgTable('price_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id'),
+  productId: uuid('product_id').notNull(),
+  packId: uuid('pack_id').notNull(),
+  priceTzs: bigint('price_tzs', { mode: 'number' }),
+  followsOrganization: boolean('follows_organization').notNull(),
+  effectiveFrom: date('effective_from').notNull(),
+  status: text('status').$type<'Active' | 'Cancelled'>().notNull(),
+  reason: text('reason'),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  cancelledBy: uuid('cancelled_by'),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
 })
 
 export const stockBatches = pgTable('stock_batches', {

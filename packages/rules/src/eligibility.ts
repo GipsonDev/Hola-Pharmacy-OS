@@ -10,6 +10,7 @@ import { businessDay } from './sync-actor.ts'
 export type Eligibility =
   | { status: 'eligible'; ruleVersion: number }
   | { status: 'notActive'; reason: string }
+  | { status: 'notInAssortment'; reason: string }
   | { status: 'prescriptionRequired'; ruleVersion: number; reason: string }
   | { status: 'notPermittedAtOutlet'; ruleVersion: number; reason: string }
   | { status: 'notClassified'; reason: string }
@@ -48,12 +49,17 @@ export function productEligibility(input: {
   /** The product's catalogue lifecycle: only Active products are sellable (spec §6.2, §6.5). */
   productLifecycle: ProductLifecycle
   premises: Pick<Premises, 'category'>
+  /** The premises stocks the product: an active assortment row (spec §6.2, Step 2.3). */
+  inAssortment: boolean
   ruleVersions: ReadonlyArray<RuleVersion>
   online: boolean
   at: Date
 }): Eligibility {
   if (input.productLifecycle !== 'Active') {
     return { status: 'notActive', reason: `The product is ${input.productLifecycle} in the catalogue, not Active. Owner access is not an override.` }
+  }
+  if (!input.inAssortment) {
+    return { status: 'notInAssortment', reason: 'This premises does not stock the product: add it to the premises assortment first.' }
   }
   const rule = ruleVersionInForce(input.ruleVersions, input.productId, input.at)
   if (rule?.status === 'Suspended') {
