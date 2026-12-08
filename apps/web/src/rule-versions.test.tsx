@@ -35,8 +35,11 @@ const product = (over: Partial<Product> = {}): Product => ({
   suspendedBy: null,
   suspendedAt: null,
   suspendedAs: null,
+  taxCode: 'D',
+  taxCodeConfirmedBy: null,
+  taxCodeConfirmedAt: null,
   packs: [{ id: 'k1', code: 'CAP', label: 'Capsule', factor: 1, gtin: null, internalCode: 'P000001-CAP', retiredOn: null, createdAt: '2026-12-01T08:00:00.000Z' }],
-  allowed: { edit: true, editClinical: false, addPack: true, moves: [] },
+  allowed: { edit: true, editClinical: false, addPack: true, moves: [], setTaxCode: false },
   ...over,
 })
 

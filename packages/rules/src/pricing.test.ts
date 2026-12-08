@@ -9,6 +9,8 @@ import {
   canManagePrices,
   canSetTaxCode,
   defaultTaxCode,
+  organizationPrice,
+  priceEntryState,
   rangeWarning,
   priceProblems,
   resolvePrice,
@@ -183,5 +185,28 @@ describe('a product not in a premises\' assortment cannot be sold there (Step 2.
   })
   it('an inactive product is reported as such first', () => {
     expect(productEligibility({ ...base, productLifecycle: 'Suspended', inAssortment: false }).status).toBe('notActive')
+  })
+})
+
+describe('price list display (Step 2.3 PR B)', () => {
+  it('the organization price of a pack ignores every premises price', () => {
+    const org = entry({ priceTzs: 12_000 })
+    const local = entry({ premisesId: P1, priceTzs: 11_000, effectiveFrom: '2026-12-05' })
+    const future = entry({ priceTzs: 13_000, effectiveFrom: '2026-12-20' })
+    expect(organizationPrice([org, local, future], { packId: BOX, day: TODAY })).toEqual({ priceTzs: 12_000, entryId: org.id, source: 'organization', effectiveFrom: '2026-12-01' })
+    expect(organizationPrice([local], { packId: BOX, day: TODAY })).toBeNull()
+    expect(organizationPrice([org], { packId: TAB, day: TODAY })).toBeNull()
+  })
+
+  it('each entry is current, scheduled, replaced or cancelled, within its own premises (or the organization) and pack', () => {
+    const old = entry({ priceTzs: 9_000, effectiveFrom: '2026-11-01' })
+    const current = entry({ priceTzs: 10_000, effectiveFrom: '2026-12-01' })
+    const future = entry({ priceTzs: 11_000, effectiveFrom: '2026-12-20' })
+    const cancelled = entry({ priceTzs: 1, effectiveFrom: '2026-12-21', status: 'Cancelled' })
+    const local = entry({ premisesId: P1, priceTzs: 8_000, effectiveFrom: '2026-11-15' })
+    const back = entry({ premisesId: P1, priceTzs: null, followsOrganization: true, effectiveFrom: '2026-12-02' })
+    const tab = entry({ packId: TAB, priceTzs: 100, effectiveFrom: '2026-10-01' })
+    const all = [old, current, future, cancelled, local, back, tab]
+    expect(all.map((e) => priceEntryState(all, e, TODAY))).toEqual(['replaced', 'current', 'scheduled', 'cancelled', 'replaced', 'current', 'current'])
   })
 })

@@ -54,6 +54,8 @@ const ready: Readiness = {
 function premisesApi(p: Premises, r: Readiness = notReady) {
   routes[base] = () => json(200, p)
   routes[`${base}/readiness`] = () => json(200, r)
+  routes[`/v1/catalogue/premises/${P1.id}/assortment`] = () =>
+    json(200, { premises: { id: P1.id, code: P1.code, name: P1.name, category: 'Retail Pharmacy' }, rows: [], prices: [], today: '2026-12-08', allowed: { manage: false, prices: false, organizationPrices: false } })
   routes[`${base}/locations`] = () => json(200, [{ id: 'l1', premisesId: P1.id, warehouseId: null, name: 'Front shelf', kind: 'Store', sellable: true }])
   routes[`${base}/obligations`] = (method, body) =>
     method === 'POST'

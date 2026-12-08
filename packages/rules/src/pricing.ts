@@ -48,6 +48,26 @@ export function resolvePrice(entries: ReadonlyArray<PriceEntry>, q: { packId: st
   return { priceTzs: org.priceTzs, entryId: org.id, source: 'organization', effectiveFrom: org.effectiveFrom }
 }
 
+/** The organization price of `packId` on `day`, whatever any premises charges (the price list's own view). */
+export function organizationPrice(entries: ReadonlyArray<PriceEntry>, q: { packId: string; day: string }): ResolvedPrice | null {
+  const org = latest(entries.filter((e) => e.premisesId === null && e.packId === q.packId && e.status === 'Active' && e.effectiveFrom <= q.day))
+  if (!org || org.priceTzs === null) return null
+  return { priceTzs: org.priceTzs, entryId: org.id, source: 'organization', effectiveFrom: org.effectiveFrom }
+}
+
+export type PriceEntryState = 'current' | 'scheduled' | 'replaced' | 'cancelled'
+
+/**
+ * Where an entry stands on `today`, among the entries of its own scope (the organization, or one premises)
+ * and pack: the one that applies now, one waiting for its start, one a later entry replaced, or cancelled.
+ */
+export function priceEntryState(entries: ReadonlyArray<PriceEntry>, e: PriceEntry, today: string): PriceEntryState {
+  if (e.status === 'Cancelled') return 'cancelled'
+  if (e.effectiveFrom > today) return 'scheduled'
+  const now = latest(entries.filter((x) => x.premisesId === e.premisesId && x.packId === e.packId && x.status === 'Active' && x.effectiveFrom <= today))
+  return now?.id === e.id ? 'current' : 'replaced'
+}
+
 /** The highest price accepted for one pack: a guard against a mistyped amount, not a business limit. */
 export const MAX_PRICE_TZS = 1_000_000_000
 

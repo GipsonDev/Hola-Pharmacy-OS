@@ -13,6 +13,7 @@ import { useLabels } from '../lib/labels.ts'
 import { licenceTone, org, PREMISES_LIST, premisesKeys, type Premises } from '../lib/org.ts'
 import { access, useMe } from '../lib/premises.tsx'
 import { ActivationSection } from './activation.tsx'
+import { RangeSection } from './assortment.tsx'
 import { LocationsSection } from './locations.tsx'
 import { RegisterSection } from './register.tsx'
 
@@ -266,6 +267,7 @@ export function PremisesDetail({ premisesId }: { premisesId: string }) {
         <DetailsSection premises={p} canEdit={canEditPremises(staff, p.id)} isOwner={me.roles.includes('Owner')} />
         <LocationsSection where={{ premisesId: p.id }} canManage={canManageLocationsAt(staff, { premisesId: p.id })} />
       </div>
+      <RangeSection premises={p} />
       {canManageObligations(staff, p.id) ? <RegisterSection premises={p} /> : null}
     </div>
   )

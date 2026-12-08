@@ -39,8 +39,11 @@ const product = (over: Partial<Product> = {}): Product => ({
   suspendedBy: null,
   suspendedAt: null,
   suspendedAs: null,
+  taxCode: 'D',
+  taxCodeConfirmedBy: null,
+  taxCodeConfirmedAt: null,
   packs,
-  allowed: { edit: true, editClinical: true, addPack: true, moves: ['Withdrawn'] },
+  allowed: { edit: true, editClinical: true, addPack: true, moves: ['Withdrawn'], setTaxCode: false },
   ...over,
 })
 
@@ -159,7 +162,7 @@ describe('catalogue screens (Step 2.1, AC-09)', () => {
   it('a pharmacist approves the revision they looked at, after confirming; the same reviewer is flagged', async () => {
     signedInAs(pharmacist())
     rights(true, true)
-    const reviewed = product({ lifecycle: 'Reviewed', reviewedBy: 'ph1', reviewedAt: '2026-12-08T09:00:00.000Z', allowed: { edit: true, editClinical: true, addPack: true, moves: ['Approved', 'Draft', 'Withdrawn'] } })
+    const reviewed = product({ lifecycle: 'Reviewed', reviewedBy: 'ph1', reviewedAt: '2026-12-08T09:00:00.000Z', allowed: { edit: true, editClinical: true, addPack: true, moves: ['Approved', 'Draft', 'Withdrawn'], setTaxCode: false } })
     productApi(reviewed, () => ({ ...reviewed, lifecycle: 'Approved', approvedBy: 'ph1', approvedAt: '2026-12-08T10:00:00.000Z', revision: 4 }))
     await open(`/catalogue/${ID}`)
     const lifecycle = await screen.findByRole('region', { name: 'Review and approval' })
@@ -167,7 +170,7 @@ describe('catalogue screens (Step 2.1, AC-09)', () => {
     const confirm = within(lifecycle).getByRole('button', { name: 'Approve' })
     expect((confirm as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(within(lifecycle).getByRole('checkbox'))
-    routes[`${C}/products/${ID}`] = () => json(200, { ...reviewed, lifecycle: 'Approved', approvedBy: 'ph1', approvedAt: '2026-12-08T10:00:00.000Z', revision: 4, allowed: { edit: true, editClinical: false, addPack: true, moves: ['Withdrawn'] } })
+    routes[`${C}/products/${ID}`] = () => json(200, { ...reviewed, lifecycle: 'Approved', approvedBy: 'ph1', approvedAt: '2026-12-08T10:00:00.000Z', revision: 4, allowed: { edit: true, editClinical: false, addPack: true, moves: ['Withdrawn'], setTaxCode: false } })
     fireEvent.click(confirm)
     await waitFor(() => expect(posted(`${C}/products/${ID}/lifecycle`)).toHaveLength(1))
     expect(posted(`${C}/products/${ID}/lifecycle`)[0]!.body).toEqual({ to: 'Approved', revision: 3 })
@@ -178,7 +181,7 @@ describe('catalogue screens (Step 2.1, AC-09)', () => {
   it('a product that changes while a form is open is not approved or saved from the old view (security review of PR B)', async () => {
     signedInAs(pharmacist())
     rights(true, true)
-    const reviewed = product({ lifecycle: 'Reviewed', reviewedBy: 'ph1', reviewedAt: '2026-12-08T09:00:00.000Z', allowed: { edit: true, editClinical: true, addPack: true, moves: ['Approved', 'Draft', 'Withdrawn'] } })
+    const reviewed = product({ lifecycle: 'Reviewed', reviewedBy: 'ph1', reviewedAt: '2026-12-08T09:00:00.000Z', allowed: { edit: true, editClinical: true, addPack: true, moves: ['Approved', 'Draft', 'Withdrawn'], setTaxCode: false } })
     productApi(reviewed)
     const app = await open(`/catalogue/${ID}`)
     const lifecycle = await screen.findByRole('region', { name: 'Review and approval' })
@@ -215,7 +218,7 @@ describe('catalogue screens (Step 2.1, AC-09)', () => {
     const approved = { lifecycle: 'Approved' as const, approvedBy: 'ph1', approvedAt: '2026-12-08T10:00:00.000Z' }
     signedInAs(owner())
     rights(true)
-    productApi(product({ ...approved, allowed: { edit: false, editClinical: false, addPack: false, moves: ['Active', 'Withdrawn'] } }))
+    productApi(product({ ...approved, allowed: { edit: false, editClinical: false, addPack: false, moves: ['Active', 'Withdrawn'], setTaxCode: false } }))
     await open(`/catalogue/${ID}`)
     const details = await screen.findByRole('region', { name: 'Details' })
     expect(within(details).getByText(/the clinical and regulatory details and pack sizes are fixed/)).toBeTruthy()
@@ -230,7 +233,7 @@ describe('catalogue screens (Step 2.1, AC-09)', () => {
     routes[`${C}/products/${ID}`] = (method) =>
       method === 'PATCH'
         ? json(200, product())
-        : json(200, product({ lifecycle: 'Approved', allowed: { edit: true, editClinical: false, addPack: true, moves: ['Withdrawn'] } }))
+        : json(200, product({ lifecycle: 'Approved', allowed: { edit: true, editClinical: false, addPack: true, moves: ['Withdrawn'], setTaxCode: false } }))
     await open(`/catalogue/${ID}`)
     const details = await screen.findByRole('region', { name: 'Details' })
     fireEvent.click(within(details).getByRole('button', { name: 'Edit' }))
@@ -245,7 +248,7 @@ describe('catalogue screens (Step 2.1, AC-09)', () => {
   it('shows the pack table largest first, with what each pack holds and its internal code', async () => {
     signedInAs(me())
     rights(false)
-    productApi(product({ allowed: { edit: false, editClinical: false, addPack: false, moves: [] } }))
+    productApi(product({ allowed: { edit: false, editClinical: false, addPack: false, moves: [], setTaxCode: false } }))
     await open(`/catalogue/${ID}`)
     const table = within(await screen.findByRole('region', { name: 'Packs' })).getByRole('table')
     const rows = within(table).getAllByRole('row').slice(1)

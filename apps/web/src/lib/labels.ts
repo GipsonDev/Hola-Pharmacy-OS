@@ -11,6 +11,7 @@ import {
   PRODUCT_LIFECYCLE_LABELS,
   READINESS_MESSAGES,
   RULE_VERSION_STATUS_LABELS,
+  TAX_CODE_LABELS,
   type AppRole,
   type CredentialDesignation,
   type CredentialStatus,
@@ -22,6 +23,7 @@ import {
   type ProductCategory,
   type ProductLifecycle,
   type RuleVersionStatus,
+  type TaxCode,
 } from '@hola/domain'
 import i18next from '../i18n/index.ts'
 import { useLanguage, type Language } from '../i18n/index.ts'
@@ -46,6 +48,7 @@ export function useLabels() {
     lifecycle: (l: ProductLifecycle) => pick(PRODUCT_LIFECYCLE_LABELS[l], l),
     productCategory: (c: ProductCategory) => pick(PRODUCT_CATEGORY_LABELS[c], c),
     ruleStatus: (s: RuleVersionStatus) => pick(RULE_VERSION_STATUS_LABELS[s], s),
+    taxCode: (c: TaxCode) => pick(TAX_CODE_LABELS[c], c),
     readiness: (code: string) => pick(READINESS_MESSAGES[code], code),
     error: (e: unknown) => errorText(e, lng),
   }
