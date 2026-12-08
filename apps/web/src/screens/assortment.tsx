@@ -150,7 +150,8 @@ function RangeRow({ r, list, actions, open }: { r: AssortmentRow; list: Assortme
         </ul>
       </td>
       <td>
-        <Badge tone={r.active ? 'good' : 'neutral'}>{t(r.active ? 'range.stocked' : 'range.notStocked')}</Badge>
+        {/* In range only allows a sale; green only when nothing known stops it (compliance review of PR B). */}
+        <Badge tone={r.active && r.product.lifecycle === 'Active' && r.warning === null ? 'good' : 'neutral'}>{t(r.active ? 'range.stocked' : 'range.notStocked')}</Badge>
       </td>
       <td>
         {actions ? (
@@ -357,11 +358,13 @@ function AddToRange({ list, onDone }: { list: AssortmentList; onDone: () => void
   const inRange = new Set(list.rows.map((r) => r.productId))
   const choices = (found.data ?? []).filter((p) => p.lifecycle !== 'Withdrawn' && !inRange.has(p.id))
   const [productId, setProductId] = useState('')
-  const picked = choices.find((p) => p.id === productId) ?? choices[0]
+  // The first match until the user picks; a picked product that drops out is never swapped for another (security review of PR B).
+  const picked = productId === '' ? choices[0] : choices.find((p) => p.id === productId)
+  const gone = productId !== '' && picked === undefined
   const [d, setD] = useState<LevelsDraft>({ min: '', reorder: '', max: '' })
   const add = useChange(
     async () => {
-      if (!picked) throw problemError('assortment_not_found')
+      if (!picked) throw problemError('assortment_exists')
       return catalogue.addToAssortment(list.premises.id, { productId: picked.id, ...levelsOf(d) })
     },
     [ASSORTMENTS],
@@ -370,7 +373,14 @@ function AddToRange({ list, onDone }: { list: AssortmentList; onDone: () => void
   return (
     <div className="mb-4 grid gap-3 rounded-lg border border-input p-3">
       <p className="text-sm">{t('range.addNote')}</p>
-      <form role="search" className="grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={onSubmit(() => setSearch(q.trim()))}>
+      <form
+        role="search"
+        className="grid gap-3 sm:grid-cols-[1fr_auto]"
+        onSubmit={onSubmit(() => {
+          setProductId('')
+          setSearch(q.trim())
+        })}
+      >
         <Field id="range-q" label={t('range.search')} hint={t('range.searchHint')} maxLength={60} value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="self-start sm:pt-6">
           <Button type="submit" variant="outline">
@@ -380,7 +390,7 @@ function AddToRange({ list, onDone }: { list: AssortmentList; onDone: () => void
       </form>
       {found.isFetching ? <p className="text-sm text-muted-foreground">{t('common.loading')}</p> : null}
       <ErrorAlert error={found.error} />
-      {found.data && choices.length === 0 ? <p className="text-sm text-muted-foreground">{t('range.pickNone')}</p> : null}
+      {found.data && (choices.length === 0 || gone) ? <p className="text-sm text-muted-foreground">{t('range.pickNone')}</p> : null}
       {picked ? (
         <form className="grid gap-3 sm:grid-cols-3" onSubmit={onSubmit(() => add.mutate(undefined))}>
           <SelectField id="range-pick" className="sm:col-span-3" label={t('range.pick')} value={picked.id} onChange={(e) => setProductId(e.target.value)}>

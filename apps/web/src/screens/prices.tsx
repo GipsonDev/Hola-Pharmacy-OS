@@ -74,7 +74,11 @@ export function TaxSection({ p }: { p: Product }) {
       </p>
       {opened !== null ? (
         <form className="mt-3 grid gap-3 rounded-lg border border-input p-3" onSubmit={onSubmit(() => save.mutate(undefined))}>
-          <SelectField id="tax-code" label={t('catalogue.tax.field')} value={code} onChange={(e) => setCode(e.target.value as TaxCode)}>
+          <SelectField id="tax-code" label={t('catalogue.tax.field')} value={code} onChange={(e) => {
+              // A different code is confirmed only by a deliberate tick for that code (security review of PR B).
+              setCode(e.target.value as TaxCode)
+              setConfirmed(false)
+            }}>
             {TAX_CODES.map((c) => (
               <option key={c} value={c}>
                 {labels.taxCode(c)}
