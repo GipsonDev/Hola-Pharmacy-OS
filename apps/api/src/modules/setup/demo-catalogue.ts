@@ -10,6 +10,9 @@
  * Step 2.2: the product also gets one rule version, submitted for review and labelled "Fictional demo —
  * pharmacist to confirm". A demo product's version is never approved (migration 0020), so the demo product
  * is never sold. A product seeded before Step 2.2 gets its version on the next run.
+ *
+ * Step 2.3: every premises stocks the demo product, and each pack gets a fictional organization price. It is
+ * still never sold: it is a demo product whose rule version is never approved.
  */
 import type { Sql, TransactionSql } from '@hola/db'
 import { withTenant } from '@hola/db'
@@ -39,7 +42,10 @@ export const DEMO_RULE_VERSION = {
   sourceAuthority: 'None: fictional demo data',
 } as const
 
-export type DemoSeedResult = { productId: string; created: boolean; ruleVersionCreated: boolean }
+export type DemoSeedResult = { productId: string; created: boolean; ruleVersionCreated: boolean; assortmentAdded: number; pricesAdded: number }
+
+/** Fictional organization prices per pack, whole TZS (demo only). */
+export const DEMO_PRICES: Readonly<Record<string, number>> = { TAB: 100, STRIP: 900, BOX: 8000 }
 
 export async function seedDemoCatalogue(owner: Sql, input: { loginCode: string }): Promise<DemoSeedResult> {
   const [org] = await owner`select id from organizations where login_code = ${input.loginCode}`
@@ -55,7 +61,9 @@ export async function seedDemoCatalogue(owner: Sql, input: { loginCode: string }
     if (!ownerUser) throw new SetupError('The organization has no active Owner yet: run create-owner first')
     const productId = existing ? (existing.id as string) : await createDemoProduct(t, organizationId, ownerUser.id as string)
     const ruleVersionCreated = await createDemoRuleVersion(t, organizationId, ownerUser.id as string, productId)
-    return { productId, created: !existing, ruleVersionCreated }
+    const assortmentAdded = await stockDemoProduct(t, organizationId, ownerUser.id as string, productId)
+    const pricesAdded = await priceDemoProduct(t, organizationId, ownerUser.id as string, productId)
+    return { productId, created: !existing, ruleVersionCreated, assortmentAdded, pricesAdded }
   })
 }
 
@@ -106,4 +114,35 @@ async function createDemoRuleVersion(t: TransactionSql, organizationId: string, 
     after: { ...v, productId, status: 'Pending review', demo: true },
   })
   return true
+}
+
+const seedAudit = (t: TransactionSql, organizationId: string, ownerId: string, e: { action: string; entityType: string; entityId: string; premisesId?: string | null; after: unknown }) =>
+  appendAudit(t, organizationId, { actorUserId: ownerId, actorRole: 'Owner', correlationId: DEMO_CATALOGUE_CORRELATION_ID, reason: 'Fictional demo data (seed)', ...e })
+
+/** Adds the demo product to every premises that does not have it yet; returns how many. */
+async function stockDemoProduct(t: TransactionSql, organizationId: string, ownerId: string, productId: string): Promise<number> {
+  const missing = await t`select p.id from premises p where p.organization_id = ${organizationId}
+    and not exists (select 1 from premises_assortments a where a.premises_id = p.id and a.product_id = ${productId}) order by p.code`
+  for (const p of missing) {
+    const [r] = await t`insert into premises_assortments (organization_id, premises_id, product_id, created_by)
+      values (${organizationId}, ${p.id}, ${productId}, ${ownerId}) returning id`
+    await seedAudit(t, organizationId, ownerId, { action: 'catalogue.assortment_added', entityType: 'premises_assortment', entityId: r!.id as string, premisesId: p.id as string, after: { productId, active: true, demo: true } })
+  }
+  return missing.length
+}
+
+/** Gives each demo pack without an organization price its fictional price, from today; returns how many. */
+async function priceDemoProduct(t: TransactionSql, organizationId: string, ownerId: string, productId: string): Promise<number> {
+  const packs = await t`select k.id, k.code from product_packs k where k.product_id = ${productId} and k.retired_on is null
+    and not exists (select 1 from price_entries e where e.pack_id = k.id and e.premises_id is null)`
+  let added = 0
+  for (const k of packs) {
+    const price = DEMO_PRICES[k.code as string]
+    if (price === undefined) continue
+    const [r] = await t`insert into price_entries (organization_id, pack_id, price_tzs, effective_from, reason, created_by)
+      values (${organizationId}, ${k.id}, ${price}, app_business_day(), 'Fictional demo price (seed)', ${ownerId}) returning id`
+    await seedAudit(t, organizationId, ownerId, { action: 'catalogue.price_set', entityType: 'price_entry', entityId: r!.id as string, after: { packId: k.id, priceTzs: price, demo: true } })
+    added++
+  }
+  return added
 }

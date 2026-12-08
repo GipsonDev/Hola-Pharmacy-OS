@@ -232,7 +232,7 @@ describe('lifecycle (spec §6.5; decided 7 Dec 2026)', () => {
     await move('owner_a', p.id, 'Withdrawn', { reason: 'Duplicate entry (demo)' })
     expect((await call('PATCH', `${P}/${p.id}`, { jar: jars.owner_a!, body: { brandName: 'X' } })).json()).toMatchObject({ error: { code: 'product_withdrawn' } })
     expect((await call('POST', `${P}/${p.id}/packs`, { jar: jars.owner_a!, body: { code: 'CASE', label: 'Case', factor: 1000 } })).statusCode).toBe(409)
-    expect((await get(p.id)).allowed).toEqual({ edit: false, editClinical: false, addPack: false, moves: [] })
+    expect((await get(p.id)).allowed).toEqual({ edit: false, editClinical: false, addPack: false, moves: [], setTaxCode: false })
   })
 })
 
@@ -290,7 +290,7 @@ describe('demo seed (Step 2.1)', () => {
     expect(p).toMatchObject({ demo: true, lifecycle: 'Draft', genericName: expect.stringContaining('fictional demo') })
     expect(packLadder(p.packs).map((s) => [s.code, s.factor])).toEqual([['BOX', 100], ['STRIP', 10], ['TAB', 1]])
     expect(p.packs.every((k) => k.gtin === null)).toBe(true)
-    expect(await seedDemoCatalogue(owner, { loginCode: 'ka' + run })).toEqual({ productId: first.productId, created: false, ruleVersionCreated: false })
+    expect(await seedDemoCatalogue(owner, { loginCode: 'ka' + run })).toEqual({ productId: first.productId, created: false, ruleVersionCreated: false, assortmentAdded: 0, pricesAdded: 0 })
     await expect(seedDemoCatalogue(owner, { loginCode: 'nobody' + run })).rejects.toThrow(/No organization/)
   })
 

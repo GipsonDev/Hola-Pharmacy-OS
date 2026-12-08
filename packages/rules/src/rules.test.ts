@@ -208,13 +208,13 @@ describe('product eligibility (AC-05, AC-06)', () => {
   })
   it('an ADDO cannot sell a product outside its ruleset, whatever the stock', () => {
     expect(
-      productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
+      productEligibility({ inAssortment: true, productId: 'amox', productLifecycle: 'Active', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
         .status,
     ).toBe('notPermittedAtOutlet')
   })
   it('unclassified products are not saleable', () => {
     expect(
-      productEligibility({
+      productEligibility({ inAssortment: true,
         productId: 'amox',
         productLifecycle: 'Active',
         premises: { category: 'Retail Pharmacy' },
@@ -226,13 +226,13 @@ describe('product eligibility (AC-05, AC-06)', () => {
   })
   it('prescription medicines need review online and are blocked offline', () => {
     const base = { productId: 'amox', productLifecycle: 'Active' as const, premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule()], at: AT }
-    expect(productEligibility({ ...base, online: true }).status).toBe('prescriptionRequired')
-    expect(productEligibility({ ...base, online: false }).status).toBe('blockedOffline')
+    expect(productEligibility({ inAssortment: true, ...base, online: true }).status).toBe('prescriptionRequired')
+    expect(productEligibility({ inAssortment: true, ...base, online: false }).status).toBe('blockedOffline')
   })
   it('only an Active product is sellable, whatever its rule version (spec §6.5)', () => {
     for (const productLifecycle of ['Draft', 'Reviewed', 'Approved', 'Suspended', 'Withdrawn'] as const) {
       expect(
-        productEligibility({ productId: 'amox', productLifecycle, premises: { category: 'Retail Pharmacy' }, ruleVersions: [rule({ prescriptionRequired: false })], online: true, at: AT }).status,
+        productEligibility({ inAssortment: true, productId: 'amox', productLifecycle, premises: { category: 'Retail Pharmacy' }, ruleVersions: [rule({ prescriptionRequired: false })], online: true, at: AT }).status,
       ).toBe('notActive')
     }
   })

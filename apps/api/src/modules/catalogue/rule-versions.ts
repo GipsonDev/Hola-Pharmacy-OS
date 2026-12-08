@@ -11,6 +11,7 @@ import { overriddenScheduledVersion, productEligibility, ruleVersionInForce, rul
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit, PROFESSIONAL_SENIORITY } from '../audit/service.ts'
 import { getPremises, OrgError } from '../organization/service.ts'
+import { packPricesNow, stocks } from './pricing.ts'
 import { CatalogueError, loadProduct, rightsOf, tenant, type CatalogueDeps } from './service.ts'
 
 export type RuleVersionContent = {
@@ -120,6 +121,13 @@ async function versionsOf(t: TransactionSql, productId: string): Promise<Row[]> 
   return rows.map(rowView)
 }
 
+/** The rule versions of several products, for checks that need the version in force (Step 2.3 range warnings). */
+export async function ruleVersionsOf(t: TransactionSql, productIds: ReadonlyArray<string>): Promise<RuleVersion[]> {
+  if (productIds.length === 0) return []
+  const rows = await t`select ${COLUMNS(t)} from regulatory_rule_versions where product_id = any(${productIds as string[]}::uuid[])`
+  return rows.map(rowView).map(asRule)
+}
+
 async function loadVersion(t: TransactionSql, productId: string, id: string, lock = false): Promise<Row> {
   const [r] = lock
     ? await t`select ${COLUMNS(t)} from regulatory_rule_versions where id = ${id} and product_id = ${productId} for update`
@@ -159,11 +167,20 @@ export async function listRuleVersions(deps: CatalogueDeps, c: Caller, productId
   })
 }
 
-export type EligibilityView = Eligibility & { ruleVersionId: string | null; productLifecycle: string; premisesCategory: PremisesCategory; at: string }
+export type EligibilityView = Eligibility & {
+  ruleVersionId: string | null
+  productLifecycle: string
+  premisesCategory: PremisesCategory
+  at: string
+  /** The premises stocks the product (Step 2.3). */
+  inAssortment: boolean
+  /** Today's price of each pack in use at this premises; a pack without one is not sold (Step 2.3). */
+  prices: Awaited<ReturnType<typeof packPricesNow>>
+}
 
 /**
- * Whether a product may be sold at a premises now (productEligibility: Active in the catalogue, then the rule
- * version in force for the premises type). The answer names the rule version a sale must record (AC-05).
+ * Whether a product may be sold at a premises now (productEligibility: Active in the catalogue, stocked by the
+ * premises, then the rule version in force for the premises type), with today's price of each pack. The answer names the rule version a sale must record (AC-05).
  * Stock, price and batch checks come after (Steps 2.3–2.5). The caller must be able to view the premises.
  */
 export async function eligibilityNow(deps: CatalogueDeps, c: Caller, productId: string, premisesId: string): Promise<EligibilityView> {
@@ -178,16 +195,18 @@ export async function eligibilityNow(deps: CatalogueDeps, c: Caller, productId: 
     const product = await loadProduct(t, productId)
     const rows = await versionsOf(t, productId)
     const at = new Date()
+    const inAssortment = await stocks(t, premisesId, productId)
     const result = productEligibility({
       productId,
       productLifecycle: product.lifecycle,
       premises: { category },
+      inAssortment,
       ruleVersions: rows.map(asRule),
       online: true,
       at,
     })
     const used = 'ruleVersion' in result ? (rows.find((r) => r.version === result.ruleVersion)?.id ?? null) : null
-    return { ...result, ruleVersionId: used, productLifecycle: product.lifecycle, premisesCategory: category, at: at.toISOString() }
+    return { ...result, ruleVersionId: used, productLifecycle: product.lifecycle, premisesCategory: category, at: at.toISOString(), inAssortment, prices: await packPricesNow(t, premisesId, productId) }
   })
 }
 

@@ -1,8 +1,9 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { errorMessage, preferredLang, PREMISES_CATEGORIES, PRODUCT_CATEGORIES, PRODUCT_LIFECYCLES, RULE_VERSION_STATUSES } from '@hola/domain'
+import { errorMessage, preferredLang, PREMISES_CATEGORIES, PRODUCT_CATEGORIES, PRODUCT_LIFECYCLES, RULE_VERSION_STATUSES, TAX_CODES } from '@hola/domain'
 import { isCalendarDay, PACK_CODE_PATTERN } from '@hola/rules'
 import { callerOf } from '../identity/caller.ts'
+import * as pricing from './pricing.ts'
 import * as rules from './rule-versions.ts'
 import * as catalogue from './service.ts'
 
@@ -58,17 +59,46 @@ const ruleVersionChange = z.object({ ...ruleContent, revision: z.number().int().
 const ruleMove = z.object({ to: z.enum(RULE_VERSION_STATUSES), revision: z.number().int().positive(), reason: z.string().trim().max(200).nullable().optional() }).strict()
 const eligibilityQuery = z.object({ productId: uuid, premisesId: uuid }).strict()
 
+// Step 2.3. Any number gets through so the service can say why 2.5 or 0 is refused (priceProblems); a
+// fraction never reaches the bigint column, which would round it.
+const level = z.number().finite().nullable()
+const levels = { minQty: level, reorderPoint: level, maxQty: level }
+const newAssortment = z.object({ productId: uuid, minQty: level.optional().default(null), reorderPoint: level.optional().default(null), maxQty: level.optional().default(null) }).strict()
+const assortmentChange = z.object({ active: z.boolean(), ...levels, revision: z.number().int().positive() }).partial().required({ revision: true }).strict()
+const newPrice = z
+  .object({
+    packId: uuid,
+    premisesId: uuid.nullable(),
+    priceTzs: z.number().finite().nullable(),
+    followsOrganization: z.boolean().optional().default(false),
+    effectiveFrom: day,
+    reason: z.string().trim().max(200).nullable().optional(),
+  })
+  .strict()
+const taxChange = z.object({ taxCode: z.enum(TAX_CODES), confirmed: z.boolean(), revision: z.number().int().positive() }).strict()
+
 const listQuery = z.object({ q: z.string().max(60).optional(), lifecycle: z.enum(PRODUCT_LIFECYCLES).optional() }).strict()
 
 /** Routes under /v1/catalogue; registered behind the identity caller hook (signed in, MFA where required). */
 export function catalogueRoutes(deps: catalogue.CatalogueDeps): FastifyPluginAsync {
   return async (app) => {
     const handle =
-      <T>(schema: z.ZodType<T> | null, run: (c: ReturnType<typeof callerOf>, body: T, p: { id: string; packId: string; versionId: string }) => Promise<unknown>, opts: { status?: number } = {}) =>
+      <T>(
+        schema: z.ZodType<T> | null,
+        run: (c: ReturnType<typeof callerOf>, body: T, p: { id: string; packId: string; versionId: string; premisesId: string; entryId: string; productId: string }) => Promise<unknown>,
+        opts: { status?: number } = {},
+      ) =>
       async (req: FastifyRequest, reply: FastifyReply) => {
-        const raw = req.params as { id?: string; packId?: string; versionId?: string }
-        const ids = { id: '', packId: '', versionId: '' }
-        for (const [k, code] of [['id', 'product_not_found'], ['packId', 'pack_not_found'], ['versionId', 'rule_version_not_found']] as const) {
+        const raw = req.params as Partial<Record<'id' | 'packId' | 'versionId' | 'premisesId' | 'entryId' | 'productId', string>>
+        const ids = { id: '', packId: '', versionId: '', premisesId: '', entryId: '', productId: '' }
+        for (const [k, code] of [
+          ['id', 'product_not_found'],
+          ['packId', 'pack_not_found'],
+          ['versionId', 'rule_version_not_found'],
+          ['premisesId', 'premises_not_found'],
+          ['entryId', 'price_entry_not_found'],
+          ['productId', 'assortment_not_found'],
+        ] as const) {
           if (raw[k] === undefined) continue
           const p = uuid.safeParse(raw[k])
           if (!p.success) return fail(req, reply, new catalogue.CatalogueError(404, code))
@@ -102,5 +132,13 @@ export function catalogueRoutes(deps: catalogue.CatalogueDeps): FastifyPluginAsy
     app.patch('/products/:id/rule-versions/:versionId', handle(ruleVersionChange, (c, b, p) => rules.updateRuleVersion(deps, c, p.id, p.versionId, b)))
     app.post('/products/:id/rule-versions/:versionId/status', handle(ruleMove, (c, b, p) => rules.moveRuleVersion(deps, c, p.id, p.versionId, b)))
     app.get('/eligibility', handle(eligibilityQuery, (c, q) => rules.eligibilityNow(deps, c, q.productId, q.premisesId)))
+    // Tax codes, premises assortment and prices (Step 2.3).
+    app.post('/products/:id/tax-code', handle(taxChange, (c, b, p) => pricing.setTaxCode(deps, c, p.id, b)))
+    app.get('/products/:id/prices', handle(null, (c, _b, p) => pricing.listPrices(deps, c, p.id)))
+    app.post('/products/:id/prices', handle(newPrice, (c, b, p) => pricing.addPrice(deps, c, p.id, b), { status: 201 }))
+    app.post('/products/:id/prices/:entryId/cancel', handle(null, (c, _b, p) => pricing.cancelPrice(deps, c, p.id, p.entryId)))
+    app.get('/premises/:premisesId/assortment', handle(null, (c, _b, p) => pricing.listAssortment(deps, c, p.premisesId)))
+    app.post('/premises/:premisesId/assortment', handle(newAssortment, (c, b, p) => pricing.addToAssortment(deps, c, p.premisesId, b), { status: 201 }))
+    app.patch('/premises/:premisesId/assortment/:productId', handle(assortmentChange, (c, b, p) => pricing.updateAssortment(deps, c, p.premisesId, p.productId, b)))
   }
 }

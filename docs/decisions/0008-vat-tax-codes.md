@@ -11,6 +11,8 @@ Until the tax adviser confirms:
 | Medicines and pharmaceutical products | D (exempt) |
 | All other goods | A (standard, 18%) |
 
+Medical supplies count as pharmaceutical products here (D), as part of the same provisional assumption (8 Dec 2026, Step 2.3). A new product gets its category's code; the Owner changes or confirms it per product.
+
 Tax codes are stored **per product**, not per category, so the adviser's per-product answers can be applied without a schema change. The tax-line rounding rule is still open; amounts stay in whole TZS (non-negotiable 2).
 
 ## Reason

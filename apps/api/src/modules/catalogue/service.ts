@@ -6,7 +6,7 @@
  * row locked.
  */
 import { withTenant, type Sql, type TransactionSql } from '@hola/db'
-import type { Pack, ProductCategory, ProductLifecycle } from '@hola/domain'
+import type { Pack, ProductCategory, ProductLifecycle, TaxCode } from '@hola/domain'
 import {
   catalogueRights,
   CLINICAL_FIELDS,
@@ -71,12 +71,16 @@ export type ProductView = {
   suspendedBy: string | null
   suspendedAt: string | null
   suspendedAs: 'Owner' | 'Pharmacist' | null
+  /** TRA tax code (ADR 0008): provisional until the Owner confirms it (Step 2.3). */
+  taxCode: TaxCode
+  taxCodeConfirmedBy: string | null
+  taxCodeConfirmedAt: string | null
   packs: PackView[]
 }
 
 /** A product with what the caller may do with it (the API decides; screens only show it). */
 export type ProductDetail = ProductView & {
-  allowed: { edit: boolean; editClinical: boolean; addPack: boolean; moves: ProductLifecycle[] }
+  allowed: { edit: boolean; editClinical: boolean; addPack: boolean; moves: ProductLifecycle[]; setTaxCode: boolean }
 }
 
 const ISO = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
@@ -85,7 +89,8 @@ const PRODUCT_COLUMNS = (t: TransactionSql) => t`
   base_unit, lifecycle, demo, revision, created_by, to_char(created_at at time zone 'UTC', ${ISO}) as created_at,
   to_char(updated_at at time zone 'UTC', ${ISO}) as updated_at, reviewed_by, to_char(reviewed_at at time zone 'UTC', ${ISO}) as reviewed_at,
   approved_by, to_char(approved_at at time zone 'UTC', ${ISO}) as approved_at, suspended_by,
-  to_char(suspended_at at time zone 'UTC', ${ISO}) as suspended_at, suspended_as`
+  to_char(suspended_at at time zone 'UTC', ${ISO}) as suspended_at, suspended_as, tax_code, tax_code_confirmed_by,
+  to_char(tax_code_confirmed_at at time zone 'UTC', ${ISO}) as tax_code_confirmed_at`
 const PACK_COLUMNS = (t: TransactionSql) => t`
   id, product_id, code, label, factor, gtin, internal_code, retired_on::text as retired_on, to_char(created_at at time zone 'UTC', ${ISO}) as created_at`
 
@@ -126,6 +131,9 @@ const productView = (r: Record<string, unknown>, packs: PackView[]): ProductView
   suspendedBy: (r.suspended_by as string | null) ?? null,
   suspendedAt: (r.suspended_at as string | null) ?? null,
   suspendedAs: (r.suspended_as as 'Owner' | 'Pharmacist' | null) ?? null,
+  taxCode: r.tax_code as TaxCode,
+  taxCodeConfirmedBy: (r.tax_code_confirmed_by as string | null) ?? null,
+  taxCodeConfirmedAt: (r.tax_code_confirmed_at as string | null) ?? null,
   packs,
 })
 
@@ -145,7 +153,7 @@ export async function loadProduct(t: TransactionSql, id: string, lock = false): 
 
 const inUse = (p: ProductView): Pack[] => p.packs.filter((k) => k.retiredOn === null).map(({ code, label, factor }) => ({ code, label, factor }))
 
-function detail(p: ProductView, rights: CatalogueActor): ProductDetail {
+export function detail(p: ProductView, rights: CatalogueActor): ProductDetail {
   const live = p.lifecycle !== 'Withdrawn'
   const frozen = !clinicalDetailsEditable(p.lifecycle)
   return {
@@ -157,6 +165,8 @@ function detail(p: ProductView, rights: CatalogueActor): ProductDetail {
       // Only a pharmacist adds a pack to an approved product (decided 7 Dec 2026).
       addPack: live && rights.edit && (!frozen || rights.approver),
       moves: lifecycleMoves(p.lifecycle, rights, { suspendedByApprover: p.suspendedAs === 'Pharmacist', demo: p.demo }),
+      // The Owner sets and confirms tax codes (canSetTaxCode, ADR 0008); `owner` is the same Owner-role test.
+      setTaxCode: live && rights.owner,
     },
   }
 }
@@ -202,7 +212,7 @@ async function internalCodeFor(t: TransactionSql, product: { id: string; product
 
 const auditState = (p: ProductView) => ({ ...p, packs: p.packs.map((k) => ({ ...k })) })
 
-function audit(t: TransactionSql, c: Caller, p: ProductView, action: string, extra: { before?: unknown; reason?: string | null } = {}) {
+export function audit(t: TransactionSql, c: Caller, p: ProductView, action: string, extra: { before?: unknown; reason?: string | null } = {}) {
   return appendAudit(t, c.organizationId, {
     ...actorOf(c, PROFESSIONAL_SENIORITY),
     action,
