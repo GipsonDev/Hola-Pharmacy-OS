@@ -1,5 +1,6 @@
 import type { Premises, ProductLifecycle, RuleVersion } from '@hola/domain'
-import { isOnOrBefore, parseDay } from './dates.ts'
+import { isCalendarDay } from './dates.ts'
+import { businessDay } from './sync-actor.ts'
 
 /**
  * Product eligibility at a premises (spec §6.2, §7.3, AC-05, AC-06).
@@ -12,23 +13,33 @@ export type Eligibility =
   | { status: 'prescriptionRequired'; ruleVersion: number; reason: string }
   | { status: 'notPermittedAtOutlet'; reason: string }
   | { status: 'notClassified'; reason: string }
+  | { status: 'ruleSuspended'; ruleVersion: number; reason: string }
   | { status: 'blockedOffline'; reason: string }
 
-/** The rule version in force at `at`, or undefined. Historic sales keep the version they used. */
-export function activeRuleVersion(
-  versions: ReadonlyArray<RuleVersion>,
-  productId: string,
-  at: Date,
-): RuleVersion | undefined {
+/**
+ * The rule version in force on the business day of `at` (Africa/Dar_es_Salaam): the highest version,
+ * approved or suspended, whose dates cover that day (`effectiveTo` is the first day it no longer applies).
+ * A suspended one is returned as it is: it blocks the sale, and an older version never comes back by
+ * itself (decided 8 Dec 2026). Drafts and versions under review never apply.
+ */
+export function ruleVersionInForce(versions: ReadonlyArray<RuleVersion>, productId: string, at: Date): RuleVersion | undefined {
+  const day = businessDay(at)
   return versions
     .filter(
       (v) =>
         v.productId === productId &&
-        v.status === 'Approved' &&
-        isOnOrBefore(v.effectiveFrom, at) &&
-        (v.effectiveTo === null || (parseDay(v.effectiveTo) !== null && !isOnOrBefore(v.effectiveTo, at))),
+        (v.status === 'Approved' || v.status === 'Suspended') &&
+        isCalendarDay(v.effectiveFrom) &&
+        v.effectiveFrom <= day &&
+        (v.effectiveTo === null || (isCalendarDay(v.effectiveTo) && v.effectiveTo > day)),
     )
     .sort((a, b) => b.version - a.version)[0]
+}
+
+/** The approved rule version a sale on `at` uses, or undefined. Historic sales keep the version they used. */
+export function activeRuleVersion(versions: ReadonlyArray<RuleVersion>, productId: string, at: Date): RuleVersion | undefined {
+  const v = ruleVersionInForce(versions, productId, at)
+  return v?.status === 'Approved' ? v : undefined
 }
 
 export function productEligibility(input: {
@@ -43,7 +54,10 @@ export function productEligibility(input: {
   if (input.productLifecycle !== 'Active') {
     return { status: 'notActive', reason: `The product is ${input.productLifecycle} in the catalogue, not Active. Owner access is not an override.` }
   }
-  const rule = activeRuleVersion(input.ruleVersions, input.productId, input.at)
+  const rule = ruleVersionInForce(input.ruleVersions, input.productId, input.at)
+  if (rule?.status === 'Suspended') {
+    return { status: 'ruleSuspended', ruleVersion: rule.version, reason: 'The rule version in force is suspended. A pharmacist must approve a new one. Owner access is not an override.' }
+  }
   if (!rule) {
     return { status: 'notClassified', reason: 'No approved rule version is in force. Owner access is not an override.' }
   }

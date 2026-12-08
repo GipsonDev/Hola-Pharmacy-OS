@@ -64,14 +64,20 @@ export type BatchBalance = {
   expiry: string
 }
 
-export type RuleVersionStatus = 'Draft' | 'Pending review' | 'Approved' | 'Suspended'
+/** Regulatory rule version lifecycle (spec §3.2, §3.4; Step 2.2). Suspended is final for that version. */
+export const RULE_VERSION_STATUSES = ['Draft', 'Pending review', 'Approved', 'Suspended'] as const
+export type RuleVersionStatus = (typeof RULE_VERSION_STATUSES)[number]
 
 export type RuleVersion = {
+  /** Present when the version comes from the database; sales record it (AC-05). */
+  id?: string
   productId: string
   version: number
   status: RuleVersionStatus
   permittedCategories: PremisesCategory[]
   prescriptionRequired: boolean
+  /** A controlled medicine: stronger controls apply at dispensing (Phase 4). */
+  controlled?: boolean
   /** ISO dates (YYYY-MM-DD) */
   effectiveFrom: string
   effectiveTo: string | null

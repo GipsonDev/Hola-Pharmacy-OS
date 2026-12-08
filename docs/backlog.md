@@ -125,6 +125,10 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
   - [ ] Ask the superintendent pharmacist (catalogue steward): are the product categories (Medicine, Medical supply, Cosmetic, Other) right; is a brand or manufacturer change a new product; do non-medicine categories need rule versions; who is the deputy?
   - [ ] Sales must keep the product description and pack as sold (spec §6.5: catalogue edits never rewrite history): snapshot them on the sale line (Phase 4, Step 4.1)
 - [ ] Regulatory rule versions with pharmacist approval, effective dates, source; historic sales keep their version (AC-05, AC-06)
+  - [x] PR A (Step 2.2): migration 0020, rules (`ruleVersionInForce`, `ruleVersionMoves`, `ruleVersionProblems`; `productEligibility` refuses a suspended version in force), API under `/v1/catalogue/products/:id/rule-versions` and `/v1/catalogue/eligibility`, demo rule version in the seed. Decided 8 Dec 2026: the Owner or a pharmacist drafts and submits, only a pharmacist approves (may be the submitter during the pilot, flagged); a suspended version in force blocks the sale with no fallback; versions start today or later; the Owner or a pharmacist suspends (spec 04, "As built")
+  - [ ] PR B: Rules section on the product page (versions, draft form, submit / approve / send back / suspend, "submitted and approved by the same person" flag, Demo label; English and Kiswahili); `catalogue.rule_version_*` actions in the audit filter
+  - [ ] Step 4.1: each sale line stores the rule version id it used (from the eligibility answer) and sync replay re-checks eligibility for the sale day
+  - [ ] Ask the superintendent pharmacist: which further classification fields are needed (schedule, human/veterinary scope, supply restrictions, recordkeeping flags, spec §3.2), and the ADDO permitted list to load
 - [ ] Premises assortment, price lists with effective dates, TRA tax codes (V2.1 §3)
 - [ ] Batches, posting service for movements, nightly drift check, counts with approval (AC-14)
 - [ ] Inventory screen with Physical / Available / Reserved / Quarantined / Expired columns **[Make Prompt 8]** (AC-07)

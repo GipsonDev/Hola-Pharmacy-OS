@@ -3,7 +3,7 @@
  * back office and POS (screens). The Kiswahili is a DRAFT: have a native speaker check it before
  * the pilot.
  */
-import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle } from './types.ts'
+import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus } from './types.ts'
 
 export type Lang = 'en' | 'sw'
 export type Label = Readonly<Record<Lang, string>>
@@ -139,6 +139,25 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   },
   pack_factor_duplicate: { en: 'Two packs have the same size', sw: 'Vifungashio viwili vina ukubwa mmoja' },
   pack_base_missing: { en: 'Exactly one pack must be the base unit (size 1)', sw: 'Kifungashio kimoja tu kiwe kipimo cha msingi (ukubwa 1)' },
+  // rule versions (Step 2.2)
+  rule_version_not_found: { en: 'Rule version not found', sw: 'Toleo la kanuni halikupatikana' },
+  rule_version_frozen: {
+    en: 'Only a draft rule version can change. Suspend an approved one and approve a new version instead',
+    sw: 'Toleo la kanuni la rasimu pekee ndilo linaweza kubadilishwa. Simamisha lililoidhinishwa na uidhinishe toleo jipya badala yake',
+  },
+  rule_version_changed: {
+    en: 'This rule version changed since you opened it; check it again before continuing',
+    sw: 'Toleo hili la kanuni limebadilika tangu ulipolifungua; likague tena kabla ya kuendelea',
+  },
+  rule_categories_required: { en: 'Choose at least one premises type that may sell it', sw: 'Chagua angalau aina moja ya tawi inayoweza kuiuza' },
+  rule_categories_duplicate: { en: 'A premises type is listed twice', sw: 'Aina ya tawi imeorodheshwa mara mbili' },
+  rule_effective_from_past: {
+    en: 'A rule version takes effect today or later: history is never rewritten',
+    sw: 'Toleo la kanuni huanza kutumika leo au baadaye: historia haibadilishwi kamwe',
+  },
+  rule_effective_to_before_from: { en: 'The end date must be after the start date', sw: 'Tarehe ya mwisho iwe baada ya tarehe ya kuanza' },
+  rule_source_required: { en: 'Give the source of this classification', sw: 'Taja chanzo cha uainishaji huu' },
+  rule_checked_in_future: { en: 'The date the source was checked cannot be in the future', sw: 'Tarehe ambayo chanzo kilikaguliwa haiwezi kuwa ya baadaye' },
   pack_not_whole_multiple: {
     en: 'Each pack must hold a whole number of the next smaller pack, so it can be broken without leftovers',
     sw: 'Kila kifungashio kiwe na idadi kamili ya kifungashio kidogo kinachofuata, ili kifunguliwe bila mabaki',
@@ -159,6 +178,13 @@ export const PRODUCT_CATEGORY_LABELS: Readonly<Record<ProductCategory, Label>> =
   'Medical supply': { en: 'Medical supply', sw: 'Vifaa tiba' },
   Cosmetic: { en: 'Cosmetic', sw: 'Vipodozi' },
   Other: { en: 'Other', sw: 'Nyingine' },
+}
+
+export const RULE_VERSION_STATUS_LABELS: Readonly<Record<RuleVersionStatus, Label>> = {
+  Draft: { en: 'Draft', sw: 'Rasimu' },
+  'Pending review': { en: 'Pending review', sw: 'Inasubiri ukaguzi' },
+  Approved: { en: 'Approved', sw: 'Imeidhinishwa' },
+  Suspended: { en: 'Suspended', sw: 'Imesimamishwa' },
 }
 
 /** Premises activation (Step 1.6): why an item is not ready, and why selling cannot be switched on. */

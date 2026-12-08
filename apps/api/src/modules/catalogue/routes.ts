@@ -1,8 +1,9 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { errorMessage, preferredLang, PRODUCT_CATEGORIES, PRODUCT_LIFECYCLES } from '@hola/domain'
-import { PACK_CODE_PATTERN } from '@hola/rules'
+import { errorMessage, preferredLang, PREMISES_CATEGORIES, PRODUCT_CATEGORIES, PRODUCT_LIFECYCLES, RULE_VERSION_STATUSES } from '@hola/domain'
+import { isCalendarDay, PACK_CODE_PATTERN } from '@hola/rules'
 import { callerOf } from '../identity/caller.ts'
+import * as rules from './rule-versions.ts'
 import * as catalogue from './service.ts'
 
 /** Error in the caller's language (Accept-Language: sw → Kiswahili, otherwise English). */
@@ -41,17 +42,33 @@ const productChange = z.object(details).partial().strict()
 const packChange = z.object({ label: text(60).optional(), gtin: gtin.nullable().optional(), factor: factor.optional() }).strict()
 const retirement = z.object({ reason: z.string().trim().min(3).max(200) }).strict()
 const move = z.object({ to: z.enum(PRODUCT_LIFECYCLES), revision: z.number().int().positive(), reason: z.string().trim().max(200).nullable().optional() }).strict()
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => isCalendarDay(s))
+const ruleContent = {
+  permittedCategories: z.array(z.enum(PREMISES_CATEGORIES)).max(PREMISES_CATEGORIES.length),
+  prescriptionRequired: z.boolean(),
+  controlled: z.boolean(),
+  sourceReference: z.string().trim().max(200),
+  sourceAuthority: z.string().trim().min(1).max(120).nullable(),
+  sourceCheckedOn: day.nullable(),
+  effectiveFrom: day,
+  effectiveTo: day.nullable(),
+}
+const newRuleVersion = z.object(ruleContent).strict()
+const ruleVersionChange = z.object({ ...ruleContent, revision: z.number().int().positive() }).partial().required({ revision: true }).strict()
+const ruleMove = z.object({ to: z.enum(RULE_VERSION_STATUSES), revision: z.number().int().positive(), reason: z.string().trim().max(200).nullable().optional() }).strict()
+const eligibilityQuery = z.object({ productId: uuid, premisesId: uuid }).strict()
+
 const listQuery = z.object({ q: z.string().max(60).optional(), lifecycle: z.enum(PRODUCT_LIFECYCLES).optional() }).strict()
 
 /** Routes under /v1/catalogue; registered behind the identity caller hook (signed in, MFA where required). */
 export function catalogueRoutes(deps: catalogue.CatalogueDeps): FastifyPluginAsync {
   return async (app) => {
     const handle =
-      <T>(schema: z.ZodType<T> | null, run: (c: ReturnType<typeof callerOf>, body: T, p: { id: string; packId: string }) => Promise<unknown>, opts: { status?: number } = {}) =>
+      <T>(schema: z.ZodType<T> | null, run: (c: ReturnType<typeof callerOf>, body: T, p: { id: string; packId: string; versionId: string }) => Promise<unknown>, opts: { status?: number } = {}) =>
       async (req: FastifyRequest, reply: FastifyReply) => {
-        const raw = req.params as { id?: string; packId?: string }
-        const ids = { id: '', packId: '' }
-        for (const [k, code] of [['id', 'product_not_found'], ['packId', 'pack_not_found']] as const) {
+        const raw = req.params as { id?: string; packId?: string; versionId?: string }
+        const ids = { id: '', packId: '', versionId: '' }
+        for (const [k, code] of [['id', 'product_not_found'], ['packId', 'pack_not_found'], ['versionId', 'rule_version_not_found']] as const) {
           if (raw[k] === undefined) continue
           const p = uuid.safeParse(raw[k])
           if (!p.success) return fail(req, reply, new catalogue.CatalogueError(404, code))
@@ -79,5 +96,11 @@ export function catalogueRoutes(deps: catalogue.CatalogueDeps): FastifyPluginAsy
     app.patch('/products/:id/packs/:packId', handle(packChange, (c, b, p) => catalogue.updatePack(deps, c, p.id, p.packId, b)))
     app.post('/products/:id/packs/:packId/retire', handle(retirement, (c, b, p) => catalogue.retirePack(deps, c, p.id, p.packId, b.reason)))
     app.post('/products/:id/lifecycle', handle(move, (c, b, p) => catalogue.moveProduct(deps, c, p.id, b)))
+    // Regulatory rule versions (Step 2.2) and whether a product may be sold at a premises now.
+    app.get('/products/:id/rule-versions', handle(null, (c, _b, p) => rules.listRuleVersions(deps, c, p.id)))
+    app.post('/products/:id/rule-versions', handle(newRuleVersion, (c, b, p) => rules.createRuleVersion(deps, c, p.id, b), { status: 201 }))
+    app.patch('/products/:id/rule-versions/:versionId', handle(ruleVersionChange, (c, b, p) => rules.updateRuleVersion(deps, c, p.id, p.versionId, b)))
+    app.post('/products/:id/rule-versions/:versionId/status', handle(ruleMove, (c, b, p) => rules.moveRuleVersion(deps, c, p.id, p.versionId, b)))
+    app.get('/eligibility', handle(eligibilityQuery, (c, q) => rules.eligibilityNow(deps, c, q.productId, q.premisesId)))
   }
 }
