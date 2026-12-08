@@ -50,9 +50,9 @@ async function newProduct(demo = false) {
 async function draft(productId: string, over: { from?: string; categories?: string[] } = {}) {
   return asA(async (t) => {
     const [r] = await t`insert into regulatory_rule_versions (organization_id, product_id, permitted_categories, prescription_required,
-        source_reference, effective_from, created_by)
+        source_reference, source_authority, source_checked_on, effective_from, created_by)
       values (${ids.org_a!}, ${productId}, ${over.categories ?? ['Retail Pharmacy']}::premises_category[], true,
-        'Fictional demo — pharmacist to confirm', ${over.from ?? today}, ${ids.owner_a!}) returning id, version, status, demo`
+        'Fictional demo — pharmacist to confirm', 'Fictional authority (demo)', ${today}, ${over.from ?? today}, ${ids.owner_a!}) returning id, version, status, demo`
     return r!
   })
 }
@@ -97,6 +97,12 @@ describe('rule versions in the database (migration 0020)', () => {
     await approve(r.id)
     await expect(asA((t) => t`update regulatory_rule_versions set permitted_categories = '{ADDO}' where id = ${r.id}`)).rejects.toThrow(/Only a draft/)
     await expect(asA((t) => t`update regulatory_rule_versions set effective_to = '2099-01-01' where id = ${r.id}`)).rejects.toThrow(/Only a draft/)
+  })
+
+  it('a version for review names its source authority and the day the source was checked (§3.4)', async () => {
+    const r = await draft(await newProduct())
+    await asA((t) => t`update regulatory_rule_versions set source_authority = null where id = ${r.id}`)
+    await expect(set(r.id, 'Pending review', { submitted_by: ids.owner_a! })).rejects.toThrow(/names its source authority/)
   })
 
   it('an approval never takes effect in the past (history is never rewritten)', async () => {

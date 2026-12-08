@@ -8,7 +8,9 @@
 --   During the pilot the approver may be the person who submitted it (flagged on screen, ADR 0012).
 -- * Only a Draft changes. An approved version is fixed; the Owner or a pharmacist suspends it, with a reason
 --   (kept in the audit log). Suspended is final: a new version is approved instead. A suspended version in
---   force blocks sales; an older version never comes back by itself (packages/rules ruleVersionInForce).
+--   force blocks sales; an older version never comes back by itself, not even after the suspended one's end
+--   date (packages/rules ruleVersionInForce). A controlled medicine always needs a pharmacist (eligibility).
+-- * A version under review or approved names its source authority and the day the source was checked (§3.4).
 -- * A version takes effect today or later (Dar es Salaam business day) when it is approved: history is
 --   never rewritten, and sales keep the version they used (AC-05). effective_to is the first day it no
 --   longer applies.
@@ -106,6 +108,12 @@ begin
   end if;
 
   -- Who did what is set by the move, and only by the move; times are the server's.
+  -- The source register (§3.4): a version under review or approved names its issuing authority and the
+  -- day the source was last checked (compliance review of Step 2.2).
+  if new.status in ('Pending review', 'Approved') and new.status is distinct from old.status
+     and (new.source_authority is null or new.source_checked_on is null) then
+    raise exception 'A rule version for review names its source authority and the day the source was checked' using errcode = 'check_violation';
+  end if;
   if new.status = 'Pending review' and old.status = 'Draft' then
     if new.submitted_by is null then raise exception 'A submission names who submitted' using errcode = 'check_violation'; end if;
     new.submitted_at := clock_timestamp();

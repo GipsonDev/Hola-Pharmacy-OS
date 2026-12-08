@@ -11,29 +11,30 @@ export type Eligibility =
   | { status: 'eligible'; ruleVersion: number }
   | { status: 'notActive'; reason: string }
   | { status: 'prescriptionRequired'; ruleVersion: number; reason: string }
-  | { status: 'notPermittedAtOutlet'; reason: string }
+  | { status: 'notPermittedAtOutlet'; ruleVersion: number; reason: string }
   | { status: 'notClassified'; reason: string }
   | { status: 'ruleSuspended'; ruleVersion: number; reason: string }
+  | { status: 'controlledRequiresPharmacist'; ruleVersion: number; reason: string }
   | { status: 'blockedOffline'; reason: string }
 
 /**
  * The rule version in force on the business day of `at` (Africa/Dar_es_Salaam): the highest version,
  * approved or suspended, whose dates cover that day (`effectiveTo` is the first day it no longer applies).
- * A suspended one is returned as it is: it blocks the sale, and an older version never comes back by
- * itself (decided 8 Dec 2026). Drafts and versions under review never apply.
+ * A suspended one is returned as it is: it blocks the sale. Once a suspended version has taken effect, no
+ * lower version applies again, not even after the suspended one's end date: only a higher approved version
+ * lifts the block (decided 8 Dec 2026; compliance review of Step 2.2). Drafts and versions under review
+ * never apply.
  */
 export function ruleVersionInForce(versions: ReadonlyArray<RuleVersion>, productId: string, at: Date): RuleVersion | undefined {
   const day = businessDay(at)
-  return versions
-    .filter(
-      (v) =>
-        v.productId === productId &&
-        (v.status === 'Approved' || v.status === 'Suspended') &&
-        isCalendarDay(v.effectiveFrom) &&
-        v.effectiveFrom <= day &&
-        (v.effectiveTo === null || (isCalendarDay(v.effectiveTo) && v.effectiveTo > day)),
-    )
+  const started = versions.filter(
+    (v) => v.productId === productId && (v.status === 'Approved' || v.status === 'Suspended') && isCalendarDay(v.effectiveFrom) && v.effectiveFrom <= day,
+  )
+  const latestSuspended = started.filter((v) => v.status === 'Suspended').sort((a, b) => b.version - a.version)[0]
+  const covering = started
+    .filter((v) => (v.effectiveTo === null || (isCalendarDay(v.effectiveTo) && v.effectiveTo > day)) && (!latestSuspended || v.version >= latestSuspended.version))
     .sort((a, b) => b.version - a.version)[0]
+  return covering ?? latestSuspended
 }
 
 /** The approved rule version a sale on `at` uses, or undefined. Historic sales keep the version they used. */
@@ -62,7 +63,18 @@ export function productEligibility(input: {
     return { status: 'notClassified', reason: 'No approved rule version is in force. Owner access is not an override.' }
   }
   if (!rule.permittedCategories.includes(input.premises.category)) {
-    return { status: 'notPermittedAtOutlet', reason: `Not permitted at a ${input.premises.category}.` }
+    return { status: 'notPermittedAtOutlet', ruleVersion: rule.version, reason: `Not permitted at a ${input.premises.category}.` }
+  }
+  // A controlled medicine always needs a pharmacist, whatever the prescription flag (spec §3.2, §7.3).
+  if (rule.controlled) {
+    if (!input.online) {
+      return { status: 'blockedOffline', reason: 'Controlled medicines are blocked offline.' }
+    }
+    return {
+      status: 'controlledRequiresPharmacist',
+      ruleVersion: rule.version,
+      reason: 'Controlled medicine: a pharmacist with a valid credential at this premises must authorize it. Owner access is not an override.',
+    }
   }
   if (rule.prescriptionRequired) {
     if (!input.online) {

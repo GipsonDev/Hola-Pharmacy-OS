@@ -7,7 +7,7 @@
  */
 import type { TransactionSql } from '@hola/db'
 import type { PremisesCategory, RuleVersion, RuleVersionStatus } from '@hola/domain'
-import { productEligibility, ruleVersionInForce, ruleVersionMoves, ruleVersionProblems, type CatalogueActor, type Eligibility } from '@hola/rules'
+import { overriddenScheduledVersion, productEligibility, ruleVersionInForce, ruleVersionMoves, ruleVersionProblems, type CatalogueActor, type Eligibility } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit, PROFESSIONAL_SENIORITY } from '../audit/service.ts'
 import { getPremises, OrgError } from '../organization/service.ts'
@@ -128,8 +128,8 @@ async function loadVersion(t: TransactionSql, productId: string, id: string, loc
   return rowView(r)
 }
 
-function check(content: RuleVersionContent, day: string) {
-  const problem = ruleVersionProblems(content, day)[0]
+function check(content: RuleVersionContent, day: string, stage: 'draft' | 'review' = 'draft') {
+  const problem = ruleVersionProblems(content, day, stage)[0]
   if (problem) throw new CatalogueError(400, problem)
 }
 
@@ -284,8 +284,12 @@ export async function moveRuleVersion(
     if (input.revision !== before.revision) throw new CatalogueError(409, 'rule_version_changed')
     const reason = input.reason?.trim() || null
     if (NEEDS_REASON.has(input.to) && !reason) throw new CatalogueError(400, 'reason_required')
-    // Submitted and approved content must still be complete and start today or later.
-    if (input.to === 'Pending review' || input.to === 'Approved') check(before, await today(t))
+    // Submitted and approved content must be complete (source register, §3.4) and start today or later.
+    if (input.to === 'Pending review' || input.to === 'Approved') check(before, await today(t), 'review')
+    // An approval never silently cancels an approved version scheduled to start later (security review).
+    if (input.to === 'Approved' && overriddenScheduledVersion((await versionsOf(t, productId)).map(asRule), before, await today(t))) {
+      throw new CatalogueError(409, 'rule_overrides_scheduled')
+    }
     await t`
       update regulatory_rule_versions set status = ${input.to},
         submitted_by = ${input.to === 'Pending review' ? c.userId : null},

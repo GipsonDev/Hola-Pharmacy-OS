@@ -1,6 +1,6 @@
 import type { RuleVersion } from '@hola/domain'
 import { describe, expect, it } from 'vitest'
-import { activeRuleVersion, productEligibility, ruleVersionInForce, ruleVersionMoves, ruleVersionProblems, type CatalogueActor } from './index.ts'
+import { activeRuleVersion, overriddenScheduledVersion, productEligibility, ruleVersionInForce, ruleVersionMoves, ruleVersionProblems, type CatalogueActor } from './index.ts'
 
 const OWNER: CatalogueActor = { edit: true, approver: false, owner: true }
 const PHARMACIST: CatalogueActor = { edit: true, approver: true, owner: false }
@@ -20,8 +20,8 @@ const rule = (over: Partial<RuleVersion> = {}): RuleVersion => ({
   ...over,
 })
 const at = (day: string) => new Date(`${day}T09:00:00+03:00`)
-const eligibility = (ruleVersions: RuleVersion[], category: 'Retail Pharmacy' | 'ADDO' = 'Retail Pharmacy', day = TODAY) =>
-  productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category }, ruleVersions, online: true, at: at(day) })
+const eligibility = (ruleVersions: RuleVersion[], category: 'Retail Pharmacy' | 'ADDO' = 'Retail Pharmacy', day = TODAY, online = true) =>
+  productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category }, ruleVersions, online, at: at(day) })
 
 describe('AC-05: the rule version in force decides, by date and premises', () => {
   it('the latest version whose dates cover the day applies; a later one only from its first day', () => {
@@ -55,7 +55,7 @@ describe('AC-05: the rule version in force decides, by date and premises', () =>
 
 describe('AC-06: an ADDO cannot sell outside its ruleset, even with stock', () => {
   it('a product not permitted at an ADDO is refused there and allowed at a retail pharmacy', () => {
-    expect(eligibility([rule()], 'ADDO')).toMatchObject({ status: 'notPermittedAtOutlet' })
+    expect(eligibility([rule()], 'ADDO')).toMatchObject({ status: 'notPermittedAtOutlet', ruleVersion: 1 })
     expect(eligibility([rule()], 'Retail Pharmacy')).toEqual({ status: 'eligible', ruleVersion: 1 })
   })
 })
@@ -68,9 +68,35 @@ describe('suspension (decided 8 Dec 2026)', () => {
     expect(eligibility(versions)).toMatchObject({ status: 'ruleSuspended' })
   })
 
+  it('a suspended version that has ended does not hand back to an older one (compliance review)', () => {
+    const versions = [rule({ id: 'r1' }), rule({ id: 'r2', version: 2, effectiveFrom: '2026-12-01', effectiveTo: '2026-12-31', status: 'Suspended' })]
+    expect(eligibility(versions, 'Retail Pharmacy', '2027-01-05')).toMatchObject({ status: 'ruleSuspended', ruleVersion: 2 })
+    // A suspension of a version that had not started yet leaves the version in force alone.
+    const early = [rule({ id: 'r1' }), rule({ id: 'r2', version: 2, effectiveFrom: '2027-02-01', status: 'Suspended' })]
+    expect(eligibility(early)).toEqual({ status: 'eligible', ruleVersion: 1 })
+  })
+
   it('a newer approved version in force lifts the block', () => {
     const versions = [rule({ status: 'Suspended' }), rule({ id: 'r2', version: 2, effectiveFrom: TODAY })]
     expect(eligibility(versions)).toEqual({ status: 'eligible', ruleVersion: 2 })
+  })
+})
+
+describe('controlled medicines (compliance review of Step 2.2)', () => {
+  it('always need a pharmacist online and are blocked offline, even without the prescription flag', () => {
+    const versions = [rule({ controlled: true, prescriptionRequired: false })]
+    expect(eligibility(versions)).toMatchObject({ status: 'controlledRequiresPharmacist', ruleVersion: 1 })
+    expect(eligibility(versions, 'Retail Pharmacy', TODAY, false)).toMatchObject({ status: 'blockedOffline' })
+  })
+})
+
+describe('an approval never silently cancels a version scheduled to start later (security review of Step 2.2)', () => {
+  it('finds the approved lower version the candidate would override', () => {
+    const scheduled = rule({ id: 'r2', version: 2, effectiveFrom: '2027-01-01', prescriptionRequired: true })
+    const versions = [rule(), scheduled]
+    expect(overriddenScheduledVersion(versions, { productId: 'amox', version: 3, effectiveFrom: TODAY, effectiveTo: null }, TODAY)?.id).toBe('r2')
+    expect(overriddenScheduledVersion(versions, { productId: 'amox', version: 3, effectiveFrom: TODAY, effectiveTo: '2027-01-01' }, TODAY)).toBeUndefined()
+    expect(overriddenScheduledVersion(versions, { productId: 'amox', version: 3, effectiveFrom: '2027-02-01', effectiveTo: null }, TODAY)).toBeUndefined()
   })
 })
 
@@ -94,7 +120,7 @@ describe('who moves a rule version (decided 8 Dec 2026)', () => {
 })
 
 describe('what a rule version must say', () => {
-  const ok = { permittedCategories: ['Retail Pharmacy' as const], effectiveFrom: TODAY, effectiveTo: null, sourceReference: 'TMDA register, entry X', sourceCheckedOn: TODAY }
+  const ok = { permittedCategories: ['Retail Pharmacy' as const], effectiveFrom: TODAY, effectiveTo: null, sourceReference: 'TMDA register, entry X', sourceAuthority: 'TMDA', sourceCheckedOn: TODAY }
   it('a complete version starting today or later has no problems', () => {
     expect(ruleVersionProblems(ok, TODAY)).toEqual([])
     expect(ruleVersionProblems({ ...ok, effectiveFrom: '2027-01-01', effectiveTo: '2027-06-01' }, TODAY)).toEqual([])
@@ -106,5 +132,11 @@ describe('what a rule version must say', () => {
     expect(ruleVersionProblems({ ...ok, sourceReference: '  ' }, TODAY)).toEqual(['rule_source_required'])
     expect(ruleVersionProblems({ ...ok, sourceCheckedOn: '2026-12-09' }, TODAY)).toEqual(['rule_checked_in_future'])
     expect(ruleVersionProblems({ ...ok, permittedCategories: ['ADDO', 'ADDO'] }, TODAY)).toEqual(['rule_categories_duplicate'])
+  })
+  it('a draft may lack the authority and checked day; a version for review must name both (spec §3.4)', () => {
+    const partial = { ...ok, sourceAuthority: null, sourceCheckedOn: null }
+    expect(ruleVersionProblems(partial, TODAY)).toEqual([])
+    expect(ruleVersionProblems(partial, TODAY, 'review')).toEqual(['rule_source_authority_required', 'rule_source_checked_required'])
+    expect(ruleVersionProblems(ok, TODAY, 'review')).toEqual([])
   })
 })

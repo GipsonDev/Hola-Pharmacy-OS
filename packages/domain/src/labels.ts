@@ -157,6 +157,15 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   },
   rule_effective_to_before_from: { en: 'The end date must be after the start date', sw: 'Tarehe ya mwisho iwe baada ya tarehe ya kuanza' },
   rule_source_required: { en: 'Give the source of this classification', sw: 'Taja chanzo cha uainishaji huu' },
+  rule_source_authority_required: {
+    en: 'Name the authority that issued the source (for example TMDA) before review',
+    sw: 'Taja mamlaka iliyotoa chanzo (kwa mfano TMDA) kabla ya ukaguzi',
+  },
+  rule_source_checked_required: { en: 'Give the day the source was last checked before review', sw: 'Taja siku chanzo kilipokaguliwa mara ya mwisho kabla ya ukaguzi' },
+  rule_overrides_scheduled: {
+    en: 'An approved version is scheduled to start later and this one would cancel it. Suspend it first, or start this version on or after its first day',
+    sw: 'Toleo lililoidhinishwa limepangwa kuanza baadaye na hili lingelifuta. Lisimamishe kwanza, au anzisha toleo hili siku yake ya kwanza au baadaye',
+  },
   rule_checked_in_future: { en: 'The date the source was checked cannot be in the future', sw: 'Tarehe ambayo chanzo kilikaguliwa haiwezi kuwa ya baadaye' },
   pack_not_whole_multiple: {
     en: 'Each pack must hold a whole number of the next smaller pack, so it can be broken without leftovers',

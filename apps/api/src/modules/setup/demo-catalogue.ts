@@ -36,6 +36,7 @@ export const DEMO_RULE_VERSION = {
   prescriptionRequired: false,
   controlled: false,
   sourceReference: 'Fictional demo — pharmacist to confirm',
+  sourceAuthority: 'None: fictional demo data',
 } as const
 
 export type DemoSeedResult = { productId: string; created: boolean; ruleVersionCreated: boolean }
@@ -89,9 +90,9 @@ async function createDemoRuleVersion(t: TransactionSql, organizationId: string, 
   const v = DEMO_RULE_VERSION
   const [r] = await t`
     insert into regulatory_rule_versions (organization_id, product_id, permitted_categories, prescription_required, controlled,
-      source_reference, effective_from, created_by)
+      source_reference, source_authority, source_checked_on, effective_from, created_by)
     values (${organizationId}, ${productId}, ${v.permittedCategories as unknown as string[]}::premises_category[], ${v.prescriptionRequired},
-      ${v.controlled}, ${v.sourceReference}, app_business_day(), ${ownerId})
+      ${v.controlled}, ${v.sourceReference}, ${v.sourceAuthority}, app_business_day(), app_business_day(), ${ownerId})
     returning id`
   await t`update regulatory_rule_versions set status = 'Pending review', submitted_by = ${ownerId} where id = ${r!.id}`
   await appendAudit(t, organizationId, {

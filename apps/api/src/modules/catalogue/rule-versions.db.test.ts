@@ -111,8 +111,8 @@ const content = (over: object = {}) => ({
   prescriptionRequired: false,
   controlled: false,
   sourceReference: 'Fictional demo — pharmacist to confirm',
-  sourceAuthority: null,
-  sourceCheckedOn: null,
+  sourceAuthority: 'Fictional authority (demo)',
+  sourceCheckedOn: today,
   effectiveFrom: today,
   effectiveTo: null,
   ...over,
@@ -181,6 +181,12 @@ describe('only a Draft changes, and only from the revision its editor saw', () =
     expect(((await patch({ revision: (await current(p, v.id)).revision, controlled: true })).json() as Err).error.code).toBe('rule_version_frozen')
   })
 
+  it('a draft may lack the source authority and checked day; it cannot be submitted without them (§3.4)', async () => {
+    const p = await activeProduct()
+    const v = await draft(p, 'owner_a', { sourceAuthority: null, sourceCheckedOn: null })
+    expect(((await move('owner_a', p, v.id, 'Pending review')).json() as Err).error.code).toBe('rule_source_authority_required')
+  })
+
   it('refuses a past start, no premises type and no source, in the caller’s words', async () => {
     const p = await activeProduct()
     const bad = async (over: object) => ((await call('POST', `${P}/${p}/rule-versions`, { jar: jars.owner_a!, body: content(over) })).json() as Err).error.code
@@ -208,7 +214,7 @@ describe('AC-05 / AC-06: may this product be sold at this premises now?', () => 
     expect((await eligibility(p, 'retail_a')).json()).toMatchObject({ status: 'notClassified', ruleVersionId: null })
     const v = await approved(p)
     expect((await eligibility(p, 'retail_a')).json()).toMatchObject({ status: 'eligible', ruleVersion: 1, ruleVersionId: v.id, premisesCategory: 'Retail Pharmacy' })
-    expect((await eligibility(p, 'addo_a')).json()).toMatchObject({ status: 'notPermittedAtOutlet', premisesCategory: 'ADDO' })
+    expect((await eligibility(p, 'addo_a')).json()).toMatchObject({ status: 'notPermittedAtOutlet', premisesCategory: 'ADDO', ruleVersionId: v.id })
   })
 
   it('AC-05: a newer approved version in force applies; the older one stays on record for sales made under it', async () => {
@@ -219,6 +225,22 @@ describe('AC-05 / AC-06: may this product be sold at this premises now?', () => 
     const l = await list(p)
     expect(l.inForceId).toBe(v2.id)
     expect(l.versions.map((v) => [v.id, v.status])).toEqual([[v2.id, 'Approved'], [v1.id, 'Approved']])
+  })
+
+  it('a controlled medicine needs a pharmacist even without the prescription flag (compliance review)', async () => {
+    const p = await activeProduct()
+    const v = await approved(p, { controlled: true, prescriptionRequired: false })
+    expect((await eligibility(p, 'retail_a')).json()).toMatchObject({ status: 'controlledRequiresPharmacist', ruleVersionId: v.id })
+  })
+
+  it('an approval may not silently cancel a version scheduled to start later (security review)', async () => {
+    const p = await activeProduct()
+    await approved(p)
+    const later = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
+    await approved(p, { effectiveFrom: later, prescriptionRequired: true })
+    const v3 = await draft(p)
+    await move('owner_a', p, v3.id, 'Pending review')
+    expect(((await move('pharm_a', p, v3.id, 'Approved')).json() as Err).error.code).toBe('rule_overrides_scheduled')
   })
 
   it('suspending the version in force blocks the sale everywhere: the older version does not come back', async () => {
