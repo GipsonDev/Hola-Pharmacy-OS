@@ -102,7 +102,7 @@ Whoever runs the command knows the first password until the Owner changes it. In
 pnpm --filter @hola/api seed:demo-catalogue --login-code hola
 ```
 
-The seed's audit record is written under the Owner's id with correlation `setup:seed-demo-catalogue`, so the history shows it as a setup action, not something the Owner did in the app. A demo product can be reviewed but never approved or sold.
+The seed's audit record is written under the Owner's id with correlation `setup:seed-demo-catalogue`, so the history shows it as a setup action, not something the Owner did in the app. A demo product can be reviewed but never approved or sold. Since Step 2.2 the seed also gives it one rule version, submitted for review and labelled "Fictional demo — pharmacist to confirm"; running the seed again on an organization seeded earlier adds it. Database migration 0020 must be applied first (`pnpm db:migrate`).
 
 The login code (2–12 lowercase letters or digits) begins every login of the organization (`<login code>.<staff number>`), so staff numbers only need to be unique within it. It can never change afterwards, so choose it carefully.
 

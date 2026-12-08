@@ -129,12 +129,12 @@ const productView = (r: Record<string, unknown>, packs: PackView[]): ProductView
   packs,
 })
 
-async function rightsOf(t: TransactionSql, c: Caller): Promise<CatalogueActor> {
+export async function rightsOf(t: TransactionSql, c: Caller): Promise<CatalogueActor> {
   const [d] = await t`select app_business_day()::text as d`
   return catalogueRights(c.access, await credentialFactsOf(t, c.userId), d!.d as string)
 }
 
-async function loadProduct(t: TransactionSql, id: string, lock = false): Promise<ProductView> {
+export async function loadProduct(t: TransactionSql, id: string, lock = false): Promise<ProductView> {
   const [r] = lock
     ? await t`select ${PRODUCT_COLUMNS(t)} from master_products where id = ${id} for update`
     : await t`select ${PRODUCT_COLUMNS(t)} from master_products where id = ${id}`
@@ -214,7 +214,7 @@ function audit(t: TransactionSql, c: Caller, p: ProductView, action: string, ext
   })
 }
 
-function tenant<T>(deps: CatalogueDeps, c: Caller, work: (t: TransactionSql) => Promise<T>): Promise<T> {
+export function tenant<T>(deps: CatalogueDeps, c: Caller, work: (t: TransactionSql) => Promise<T>): Promise<T> {
   return withTenant(deps.sql, c.organizationId, work)
 }
 

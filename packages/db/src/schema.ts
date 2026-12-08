@@ -107,6 +107,34 @@ export const productPacks = pgTable('product_packs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+// 0001, 0020: pharmacist-approved regulatory classification per product (spec §3.2; AC-05, AC-06)
+export const regulatoryRuleVersions = pgTable('regulatory_rule_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  version: integer('version').notNull(),
+  status: text('status').$type<'Draft' | 'Pending review' | 'Approved' | 'Suspended'>().notNull(),
+  permittedCategories: text('permitted_categories').array().$type<Array<'Wholesale Pharmacy' | 'Retail Pharmacy' | 'ADDO'>>().notNull(),
+  prescriptionRequired: boolean('prescription_required').notNull(),
+  controlled: boolean('controlled').notNull(),
+  sourceReference: text('source_reference').notNull(),
+  sourceAuthority: text('source_authority'),
+  sourceCheckedOn: date('source_checked_on'),
+  effectiveFrom: date('effective_from').notNull(),
+  effectiveTo: date('effective_to'),
+  demo: boolean('demo').notNull(),
+  revision: integer('revision').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  submittedBy: uuid('submitted_by'),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }),
+  approvedBy: uuid('approved_by'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  suspendedBy: uuid('suspended_by'),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+})
+
 export const stockBatches = pgTable('stock_batches', {
   id: uuid('id').primaryKey().defaultRandom(),
   organizationId: uuid('organization_id').notNull(),

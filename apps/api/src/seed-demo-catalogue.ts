@@ -29,6 +29,7 @@ async function main() {
   try {
     const r = await seedDemoCatalogue(owner, { loginCode: values['login-code'] })
     console.log(r.created ? `Created the demo product ${r.productId} (Draft, labelled demo).` : `The demo product already exists: ${r.productId}.`)
+    if (r.ruleVersionCreated) console.log('Added its demo rule version, waiting for review (fictional demo — pharmacist to confirm; never approved).')
   } finally {
     await owner.end()
   }

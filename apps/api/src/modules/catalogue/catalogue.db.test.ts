@@ -290,7 +290,7 @@ describe('demo seed (Step 2.1)', () => {
     expect(p).toMatchObject({ demo: true, lifecycle: 'Draft', genericName: expect.stringContaining('fictional demo') })
     expect(packLadder(p.packs).map((s) => [s.code, s.factor])).toEqual([['BOX', 100], ['STRIP', 10], ['TAB', 1]])
     expect(p.packs.every((k) => k.gtin === null)).toBe(true)
-    expect(await seedDemoCatalogue(owner, { loginCode: 'ka' + run })).toEqual({ productId: first.productId, created: false })
+    expect(await seedDemoCatalogue(owner, { loginCode: 'ka' + run })).toEqual({ productId: first.productId, created: false, ruleVersionCreated: false })
     await expect(seedDemoCatalogue(owner, { loginCode: 'nobody' + run })).rejects.toThrow(/No organization/)
   })
 
