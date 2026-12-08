@@ -68,7 +68,7 @@ export function useChange<A, R>(run: (a: A) => Promise<R>, refresh: QueryKey[], 
 }
 
 /** Asks for the reason an action needs (kept in the audit log), then runs it. */
-export function ReasonForm({ id, label, note, onConfirm, onCancel, pending, error }: {
+export function ReasonForm({ id, label, note, onConfirm, onCancel, pending, error, disabled = false }: {
   id: string
   label: string
   note?: string
@@ -76,6 +76,8 @@ export function ReasonForm({ id, label, note, onConfirm, onCancel, pending, erro
   onCancel: () => void
   pending: boolean
   error: unknown
+  /** The record changed since the form opened: show why, and do not send. */
+  disabled?: boolean
 }) {
   const t = useT()
   const [reason, setReason] = useState('')
@@ -85,7 +87,7 @@ export function ReasonForm({ id, label, note, onConfirm, onCancel, pending, erro
       <ErrorAlert error={error} />
       <Field id={id} label={t('common.reason')} hint={t('common.reasonHint')} required minLength={3} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="flex gap-2">
-        <Button type="submit" disabled={pending || reason.trim().length < 3}>
+        <Button type="submit" disabled={disabled || pending || reason.trim().length < 3}>
           {label}
         </Button>
         <Button type="button" variant="outline" onClick={onCancel}>

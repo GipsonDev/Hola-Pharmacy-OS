@@ -26,6 +26,7 @@ import {
 import { darTime, useLabels } from '../lib/labels.ts'
 import { people, PEOPLE_LIST } from '../lib/people.ts'
 import { access, useMe } from '../lib/premises.tsx'
+import { RulesSection } from './rule-versions.tsx'
 
 /**
  * The master catalogue (Phase 2 Step 2.1, AC-09): products, their box → strip → tablet packs, and the
@@ -35,10 +36,10 @@ import { access, useMe } from '../lib/premises.tsx'
 
 const PACK_CODE = PACK_CODE_PATTERN.source.replace(/^\^|\$$/g, '')
 const RIGHTS = ['catalogue', 'rights']
-const useRights = () => useQuery({ queryKey: RIGHTS, queryFn: catalogue.rights })
+export const useRights = () => useQuery({ queryKey: RIGHTS, queryFn: catalogue.rights })
 
 /** A problem found before sending, in the same words the API would use. */
-const problemError = (code: string) => new ApiError(400, code, '')
+export const problemError = (code: string) => new ApiError(400, code, '')
 /** The product changed (another user, another tab) while a form was open: check it again first. */
 const CHANGED = new ApiError(409, 'product_changed', '')
 
@@ -47,7 +48,7 @@ export function LifecycleBadge({ lifecycle }: { lifecycle: ProductLifecycle }) {
   return <Badge tone={lifecycleTone(lifecycle)}>{labels.lifecycle(lifecycle)}</Badge>
 }
 
-function DemoBadge() {
+export function DemoBadge() {
   const t = useT()
   return (
     <Badge tone="warn" title={t('catalogue.demoNote')}>
@@ -389,7 +390,7 @@ function AddProduct({ onDone }: { onDone: () => void }) {
 // ——— Product page ———
 
 /** Names of staff, when the caller may see them (Owner, General Manager); otherwise "you" or a short id. */
-function useWho() {
+export function useWho() {
   const t = useT()
   const me = useMe()
   const canSee = canSeeStaff(access(me))
@@ -408,6 +409,7 @@ export function ProductDetail({ productId }: { productId: string }) {
     <div className="grid gap-5">
       <ProductHeader p={p} />
       <LifecycleSection p={p} />
+      <RulesSection p={p} />
       <DetailsSection p={p} />
       <PacksSection p={p} />
     </div>

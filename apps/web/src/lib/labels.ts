@@ -10,6 +10,7 @@ import {
   PRODUCT_CATEGORY_LABELS,
   PRODUCT_LIFECYCLE_LABELS,
   READINESS_MESSAGES,
+  RULE_VERSION_STATUS_LABELS,
   type AppRole,
   type CredentialDesignation,
   type CredentialStatus,
@@ -20,6 +21,7 @@ import {
   type PremisesCategory,
   type ProductCategory,
   type ProductLifecycle,
+  type RuleVersionStatus,
 } from '@hola/domain'
 import i18next from '../i18n/index.ts'
 import { useLanguage, type Language } from '../i18n/index.ts'
@@ -43,6 +45,7 @@ export function useLabels() {
     credentialStatus: (s: CredentialStatus) => pick(CREDENTIAL_STATUS_LABELS[s], s),
     lifecycle: (l: ProductLifecycle) => pick(PRODUCT_LIFECYCLE_LABELS[l], l),
     productCategory: (c: ProductCategory) => pick(PRODUCT_CATEGORY_LABELS[c], c),
+    ruleStatus: (s: RuleVersionStatus) => pick(RULE_VERSION_STATUS_LABELS[s], s),
     readiness: (code: string) => pick(READINESS_MESSAGES[code], code),
     error: (e: unknown) => errorText(e, lng),
   }
