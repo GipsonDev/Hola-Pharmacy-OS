@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import type { BatchBalance, Premises, ProfessionalCredential, RuleVersion } from '@hola/domain'
 import {
   premisesActivationIssues,
+  sellingBlockers,
   canUsePremises,
   canApprove,
   stockBuckets,
@@ -12,6 +13,7 @@ import {
   productEligibility,
   activeRuleVersion,
   saleAmounts,
+  type PicFacts,
 } from './index.ts'
 
 const AT = new Date('2026-11-30T09:00:00Z')
@@ -26,23 +28,31 @@ const ready: Premises = {
   licenceStatus: 'Verified',
   licenceExpiry: '2027-11-30',
   picAssignment: 'Fictional PIC',
+  picUserId: 'pic',
   sellingEnabled: true,
 }
-const credential: ProfessionalCredential = { premisesId: 'mlg', status: 'Verified', expiry: '2027-11-30' }
+const credential: ProfessionalCredential = { userId: 'pic', premisesId: 'mlg', designation: 'Pharmacist', status: 'Verified', expiry: '2027-11-30' }
+/** The named PIC, in post: Active, holding the PIC role at the premises. */
+const PIC: PicFacts = {
+  inOrganization: true,
+  statusAtOccurredAt: 'Active',
+  assignments: [{ role: 'Superintendent / PIC', premisesId: 'mlg', effectiveFrom: '2026-01-01', effectiveTo: null }],
+}
 
 describe('premises activation gate (AC-03, AC-04)', () => {
   it('allows a fully ready premises', () => {
-    expect(premisesActivationIssues(ready, [credential], AT)).toEqual([])
+    expect(premisesActivationIssues(ready, [credential], PIC, AT)).toEqual([])
   })
   it('blocks pending verification even with PIC, credential and selling enabled', () => {
-    expect(premisesActivationIssues({ ...ready, licenceStatus: 'Pending verification' }, [credential], AT).join()).toMatch(
+    expect(premisesActivationIssues({ ...ready, licenceStatus: 'Pending verification' }, [credential], PIC, AT).join()).toMatch(
       /licence evidence/,
     )
   })
   it('blocks an expired licence, a blank PIC and selling switched off', () => {
     const issues = premisesActivationIssues(
-      { ...ready, licenceExpiry: '2026-01-01', picAssignment: '  ', sellingEnabled: false },
+      { ...ready, licenceExpiry: '2026-01-01', picUserId: null, sellingEnabled: false },
       [credential],
+      PIC,
       AT,
     ).join(';')
     expect(issues).toMatch(/licence/)
@@ -57,11 +67,59 @@ describe('premises activation gate (AC-03, AC-04)', () => {
       [{ ...credential, expiry: '2026-01-01' }],
       [{ ...credential, expiry: 'not-a-date' }],
     ]) {
-      expect(premisesActivationIssues(ready, creds, AT).join()).toMatch(/credential/)
+      expect(premisesActivationIssues(ready, creds, PIC, AT).join()).toMatch(/credential/)
     }
   })
+  it('a credential or licence stops counting at the start of its expiry day in Dar es Salaam (UTC+3), not at UTC midnight', () => {
+    const evening = new Date('2026-11-29T20:59:00Z') // 23:59 on 29 Nov in Dar es Salaam
+    const night = new Date('2026-11-29T22:00:00Z') // 01:00 on 30 Nov in Dar es Salaam, still 29 Nov in UTC
+    expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2026-11-30' }], PIC, evening)).toEqual([])
+    expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2026-11-30' }], PIC, night).join()).toMatch(/credential/)
+    expect(premisesActivationIssues({ ...ready, licenceExpiry: '2026-11-30' }, [credential], PIC, evening)).toEqual([])
+    expect(premisesActivationIssues({ ...ready, licenceExpiry: '2026-11-30' }, [credential], PIC, night).join()).toMatch(/licence/)
+  })
+  it('impossible expiry dates never count', () => {
+    expect(premisesActivationIssues(ready, [{ ...credential, expiry: '2027-02-30' }], PIC, AT).join()).toMatch(/credential/)
+    expect(premisesActivationIssues({ ...ready, licenceExpiry: '2027-02-30' }, [credential], PIC, AT).join()).toMatch(/licence/)
+  })
+  it('AC-03: only the named PIC\'s own credential counts, of the designation the category requires (Step 1.6)', () => {
+    // Someone else's credential at the premises does not satisfy the gate.
+    expect(premisesActivationIssues(ready, [{ ...credential, userId: 'cashier' }], PIC, AT).join()).toMatch(/credential/)
+    // Retail and wholesale need a Pharmacist.
+    expect(premisesActivationIssues(ready, [{ ...credential, designation: 'Pharmaceutical Technologist' }], PIC, AT).join()).toMatch(/credential/)
+    expect(premisesActivationIssues({ ...ready, category: 'Wholesale Pharmacy' }, [{ ...credential, designation: 'ADDO Dispenser' }], PIC, AT).join()).toMatch(/credential/)
+    // An ADDO: an ADDO Dispenser or higher.
+    for (const designation of ['ADDO Dispenser', 'Pharmaceutical Assistant', 'Pharmaceutical Technologist', 'Pharmacist'] as const)
+      expect(premisesActivationIssues({ ...ready, category: 'ADDO' }, [{ ...credential, designation }], PIC, AT)).toEqual([])
+  })
+  it('AC-03: selling may be switched on only when every other item is ready and the premises is active', () => {
+    expect(sellingBlockers({ ...ready, sellingEnabled: false }, [credential], PIC, AT)).toEqual([])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, licenceStatus: 'Pending verification' }, [credential], PIC, AT)).toEqual(['licence_not_verified'])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, licenceExpiry: '2026-11-30' }, [credential], PIC, AT)).toEqual(['licence_expired'])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, picUserId: null }, [credential], PIC, AT)).toEqual(['pic_not_named', 'pic_credential_missing'])
+    expect(sellingBlockers({ ...ready, sellingEnabled: false, status: 'Inactive' }, [], PIC, AT)).toEqual(['premises_inactive', 'pic_credential_missing'])
+  })
+  it('AC-03: the named PIC must still be in post: an ended or future role, another premises, suspension or no account stop sales (review of Step 1.6)', () => {
+    const role = PIC.assignments[0]!
+    const notInPost: PicFacts[] = [
+      { ...PIC, assignments: [{ ...role, effectiveTo: '2026-11-29' }] }, // ended yesterday
+      { ...PIC, assignments: [{ ...role, effectiveFrom: '2026-12-01' }] }, // not started
+      { ...PIC, assignments: [{ ...role, premisesId: 'mby' }] }, // PIC elsewhere
+      { ...PIC, assignments: [{ ...role, role: 'Cashier' }] }, // another role here
+      { ...PIC, statusAtOccurredAt: 'Suspended' },
+      { ...PIC, statusAtOccurredAt: null },
+      { ...PIC, inOrganization: false },
+    ]
+    for (const pic of notInPost) {
+      expect(premisesActivationIssues(ready, [credential], pic, AT).join()).toMatch(/pharmacist-in-charge/)
+      expect(sellingBlockers({ ...ready, sellingEnabled: false }, [credential], pic, AT)).toEqual(['pic_not_in_post'])
+    }
+    expect(sellingBlockers({ ...ready, sellingEnabled: false }, [credential], null, AT)).toEqual(['pic_not_in_post'])
+    // A role ending today still applies today (the day being traded keeps its roles).
+    expect(premisesActivationIssues(ready, [credential], { ...PIC, assignments: [{ ...role, effectiveTo: '2026-11-30' }] }, AT)).toEqual([])
+  })
   it('blocks when no premises is selected', () => {
-    expect(premisesActivationIssues(undefined, [credential], AT)).toHaveLength(1)
+    expect(premisesActivationIssues(undefined, [credential], PIC, AT)).toHaveLength(1)
   })
 })
 
@@ -150,7 +208,7 @@ describe('product eligibility (AC-05, AC-06)', () => {
   })
   it('an ADDO cannot sell a product outside its ruleset, whatever the stock', () => {
     expect(
-      productEligibility({ productId: 'amox', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
+      productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category: 'ADDO' }, ruleVersions: [rule()], online: true, at: AT })
         .status,
     ).toBe('notPermittedAtOutlet')
   })
@@ -158,6 +216,7 @@ describe('product eligibility (AC-05, AC-06)', () => {
     expect(
       productEligibility({
         productId: 'amox',
+        productLifecycle: 'Active',
         premises: { category: 'Retail Pharmacy' },
         ruleVersions: [rule({ status: 'Pending review' })],
         online: true,
@@ -166,9 +225,16 @@ describe('product eligibility (AC-05, AC-06)', () => {
     ).toBe('notClassified')
   })
   it('prescription medicines need review online and are blocked offline', () => {
-    const base = { productId: 'amox', premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule()], at: AT }
+    const base = { productId: 'amox', productLifecycle: 'Active' as const, premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule()], at: AT }
     expect(productEligibility({ ...base, online: true }).status).toBe('prescriptionRequired')
     expect(productEligibility({ ...base, online: false }).status).toBe('blockedOffline')
+  })
+  it('only an Active product is sellable, whatever its rule version (spec §6.5)', () => {
+    for (const productLifecycle of ['Draft', 'Reviewed', 'Approved', 'Suspended', 'Withdrawn'] as const) {
+      expect(
+        productEligibility({ productId: 'amox', productLifecycle, premises: { category: 'Retail Pharmacy' }, ruleVersions: [rule({ prescriptionRequired: false })], online: true, at: AT }).status,
+      ).toBe('notActive')
+    }
   })
   it('uses the latest approved version in force on the date', () => {
     const versions = [rule({ version: 1 }), rule({ version: 2, effectiveFrom: '2027-01-01' })]

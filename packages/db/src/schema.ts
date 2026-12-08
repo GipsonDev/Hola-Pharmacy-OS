@@ -8,6 +8,8 @@ export const organizations = pgTable('organizations', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0002: staff logins are "<loginCode>.<staff number>"
+  loginCode: text('login_code').unique(),
 })
 
 export const premises = pgTable('premises', {
@@ -26,6 +28,29 @@ export const premises = pgTable('premises', {
   picAssignment: text('pic_assignment'),
   sellingEnabled: boolean('selling_enabled').notNull(),
   region: text('region'),
+  // 0014: activation (Step 1.6)
+  picUserId: uuid('pic_user_id'),
+  licenceEvidenceDocumentId: uuid('licence_evidence_document_id'),
+  licenceVerifiedBy: uuid('licence_verified_by'),
+  licenceVerifiedAt: timestamp('licence_verified_at', { withTimezone: true }),
+  sellingChangedBy: uuid('selling_changed_by'),
+  sellingChangedAt: timestamp('selling_changed_at', { withTimezone: true }),
+})
+
+// 0014: the Compliance Register (Step 1.6)
+export const complianceObligations = pgTable('compliance_obligations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  kind: text('kind').$type<'Licence renewal' | 'Inspection' | 'Credential renewal' | 'Other'>().notNull(),
+  title: text('title').notNull(),
+  dueOn: date('due_on').notNull(),
+  status: text('status').$type<'Open' | 'Done'>().notNull(),
+  note: text('note'),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  completedBy: uuid('completed_by'),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
 })
 
 export const stockLocations = pgTable('stock_locations', {
@@ -36,6 +61,78 @@ export const stockLocations = pgTable('stock_locations', {
   name: text('name').notNull(),
   kind: text('kind').notNull(),
   sellable: boolean('sellable').notNull(),
+})
+
+// 0001, 0019: the master catalogue (spec §6; Step 2.1)
+export const masterProducts = pgTable('master_products', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  genericName: text('generic_name').notNull(),
+  brandName: text('brand_name'),
+  strength: text('strength'),
+  dosageForm: text('dosage_form'),
+  route: text('route'),
+  manufacturer: text('manufacturer'),
+  registrationReference: text('registration_reference'),
+  lifecycle: text('lifecycle').$type<'Draft' | 'Reviewed' | 'Approved' | 'Active' | 'Suspended' | 'Withdrawn'>().notNull(),
+  baseUnit: text('base_unit').notNull(),
+  productNumber: bigint('product_number', { mode: 'number' }).notNull().unique(),
+  category: text('category').$type<'Medicine' | 'Medical supply' | 'Cosmetic' | 'Other'>().notNull(),
+  storage: text('storage'),
+  demo: boolean('demo').notNull(),
+  revision: integer('revision').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  reviewedBy: uuid('reviewed_by'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  approvedBy: uuid('approved_by'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  suspendedBy: uuid('suspended_by'),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspendedAs: text('suspended_as').$type<'Owner' | 'Pharmacist'>(),
+})
+
+// 0001, 0019: packs with factors in base units; GTIN as supplied, internal code separate (§6.3)
+export const productPacks = pgTable('product_packs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  code: text('code').notNull(),
+  label: text('label').notNull(),
+  factor: integer('factor').notNull(),
+  gtin: text('gtin'),
+  internalCode: text('internal_code').notNull(),
+  retiredOn: date('retired_on'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0001, 0020: pharmacist-approved regulatory classification per product (spec §3.2; AC-05, AC-06)
+export const regulatoryRuleVersions = pgTable('regulatory_rule_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  version: integer('version').notNull(),
+  status: text('status').$type<'Draft' | 'Pending review' | 'Approved' | 'Suspended'>().notNull(),
+  permittedCategories: text('permitted_categories').array().$type<Array<'Wholesale Pharmacy' | 'Retail Pharmacy' | 'ADDO'>>().notNull(),
+  prescriptionRequired: boolean('prescription_required').notNull(),
+  controlled: boolean('controlled').notNull(),
+  sourceReference: text('source_reference').notNull(),
+  sourceAuthority: text('source_authority'),
+  sourceCheckedOn: date('source_checked_on'),
+  effectiveFrom: date('effective_from').notNull(),
+  effectiveTo: date('effective_to'),
+  demo: boolean('demo').notNull(),
+  revision: integer('revision').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  submittedBy: uuid('submitted_by'),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }),
+  approvedBy: uuid('approved_by'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  suspendedBy: uuid('suspended_by'),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
 })
 
 export const stockBatches = pgTable('stock_batches', {
@@ -77,14 +174,151 @@ export const stockBalances = pgTable(
   (t) => [primaryKey({ columns: [t.locationId, t.batchId] })],
 )
 
-export const offlineSyncEvents = pgTable('offline_sync_events', {
-  eventId: uuid('event_id').primaryKey(),
+export const offlineSyncEvents = pgTable(
+  'offline_sync_events',
+  {
+    eventId: uuid('event_id').notNull(),
+    organizationId: uuid('organization_id').notNull(),
+    // 0005: the enrolled terminal; actor and synced-by recorded separately
+    terminalId: uuid('terminal_id').notNull(),
+    sequence: bigint('sequence', { mode: 'number' }).notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    eventType: text('event_type').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: text('status').$type<'pending' | 'accepted' | 'accepted_with_exception' | 'rejected' | 'review_required'>().notNull(),
+    outcome: jsonb('outcome').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    premisesId: uuid('premises_id').notNull(),
+    actorUserId: uuid('actor_user_id').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    syncedByUserId: uuid('synced_by_user_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.eventId] })],
+)
+
+// 0005: status history, written by a trigger on users
+export const userStatusChanges = pgTable('user_status_changes', {
+  id: uuid('id').primaryKey().defaultRandom(),
   organizationId: uuid('organization_id').notNull(),
-  terminalId: text('terminal_id').notNull(),
-  sequence: bigint('sequence', { mode: 'number' }).notNull(),
-  schemaVersion: integer('schema_version').notNull(),
-  eventType: text('event_type').notNull(),
-  payload: jsonb('payload').notNull(),
-  status: text('status').$type<'accepted' | 'accepted_with_exception' | 'rejected' | 'review_required'>().notNull(),
-  outcome: jsonb('outcome').notNull(),
+  userId: uuid('user_id').notNull(),
+  status: text('status').$type<'Active' | 'Suspended'>().notNull(),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  fullName: text('full_name').notNull(),
+  email: text('email'),
+  status: text('status').$type<'Active' | 'Suspended'>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0002: link to the login identity in the auth schema
+  authUserId: uuid('auth_user_id').unique(),
+})
+
+export const roleAssignments = pgTable('role_assignments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  role: text('role')
+    .$type<'Owner' | 'General Manager' | 'Superintendent / PIC' | 'PharmTech' | 'Inventory Officer' | 'Cashier' | 'System Administrator'>()
+    .notNull(),
+  premisesId: uuid('premises_id'),
+  effectiveFrom: date('effective_from').notNull(),
+  effectiveTo: date('effective_to'),
+})
+
+// 0001, 0012: professional credentials (§3.3, AC-04)
+export const professionalCredentials = pgTable('professional_credentials', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  designation: text('designation')
+    .$type<'Pharmacist' | 'Pharmaceutical Technologist' | 'Pharmaceutical Assistant' | 'ADDO Dispenser'>()
+    .notNull(),
+  registrationNumber: text('registration_number').notNull(),
+  issuingAuthority: text('issuing_authority').notNull(),
+  status: text('status').$type<'Pending verification' | 'Verified' | 'Expired' | 'Suspended'>().notNull(),
+  expiry: date('expiry').notNull(),
+  /** 0001; superseded by verifiedAt (0012), no longer written. */
+  verifiedOn: date('verified_on'),
+  evidenceDocumentId: uuid('evidence_document_id'),
+  verifiedBy: uuid('verified_by'),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0012: uploaded documents (credential evidence); the bytes live in a DocumentStore
+export const documents = pgTable('documents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  kind: text('kind').$type<'Credential evidence' | 'Licence evidence'>().notNull(), // 0014: licence evidence
+  contentType: text('content_type').$type<'application/pdf' | 'image/jpeg' | 'image/png'>().notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: text('sha256').notNull(),
+  storageKey: text('storage_key').notNull().unique(),
+  uploadedBy: uuid('uploaded_by').notNull(),
+  uploadedAt: timestamp('uploaded_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0003: POS terminals (ADR 0004 §2)
+export const terminals = pgTable('terminals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  registerCode: text('register_code').notNull(),
+  label: text('label').notNull(),
+  publicKey: jsonb('public_key'),
+  status: text('status').$type<'pending' | 'active' | 'revoked'>().notNull(),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  enrolledAt: timestamp('enrolled_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokedBy: uuid('revoked_by'),
+  revokedReason: text('revoked_reason'),
+})
+
+export const terminalEnrolmentCodes = pgTable('terminal_enrolment_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  terminalId: uuid('terminal_id').notNull(),
+  codeHash: text('code_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0001, 0008, 0017: the audit log, append-only, one hash chain per organization (spec §14.3)
+export const auditEvents = pgTable('audit_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  chainPosition: bigint('chain_position', { mode: 'number' }).notNull(),
+  actorUserId: uuid('actor_user_id'),
+  actorRole: text('actor_role'),
+  premisesId: uuid('premises_id'),
+  terminalId: text('terminal_id'),
+  action: text('action').notNull(),
+  entityType: text('entity_type').notNull(),
+  entityId: text('entity_id').notNull(),
+  reason: text('reason'),
+  correlationId: text('correlation_id'),
+  beforeHash: text('before_hash'),
+  afterHash: text('after_hash'),
+  previousHash: text('previous_hash'),
+  recordHash: text('record_hash').notNull(),
+  // 0017: the HMAC key's fingerprint, or 'sha256' for records written before keying
+  hashKeyId: text('hash_key_id').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// 0017: chain heads recorded at a moment
+export const auditCheckpoints = pgTable('audit_checkpoints', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  chainPosition: bigint('chain_position', { mode: 'number' }).notNull(),
+  recordHash: text('record_hash').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  recordedBy: uuid('recorded_by'),
 })

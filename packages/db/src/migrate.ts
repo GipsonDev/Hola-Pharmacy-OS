@@ -10,6 +10,14 @@ import postgres from 'postgres'
 
 const dir = fileURLToPath(new URL('../migrations/', import.meta.url))
 
+/**
+ * Checksum of a migration's content with line endings normalised to LF, so a
+ * Windows checkout (CRLF) and a Linux checkout (LF) of the same file agree.
+ */
+export function migrationChecksum(body: string): string {
+  return createHash('sha256').update(body.replace(/\r\n/g, '\n')).digest('hex')
+}
+
 export async function migrate(databaseUrl: string, log: (s: string) => void = console.log): Promise<string[]> {
   const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} })
   const applied: string[] = []
@@ -21,7 +29,7 @@ export async function migrate(databaseUrl: string, log: (s: string) => void = co
     const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()
     for (const file of files) {
       const body = await readFile(dir + file, 'utf8')
-      const checksum = createHash('sha256').update(body).digest('hex')
+      const checksum = migrationChecksum(body)
       const previous = done.get(file)
       if (previous) {
         if (previous !== checksum) throw new Error(`Migration ${file} was edited after it was applied. Add a new migration instead.`)

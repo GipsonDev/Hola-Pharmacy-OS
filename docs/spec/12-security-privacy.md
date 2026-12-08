@@ -29,6 +29,21 @@
  before/after values or hashes. Protect logs from ordinary user alteration. Never log passwords, payment secrets or
  unnecessary health details.
 
+ As built (Phase 1 Step 1.7, decided 6 Dec 2026; migration 0017). Every change made through the API appends a record to
+ its organization's hash chain in the same transaction: actor, acting role, premises, terminal, action, entity, reason,
+ request id as correlation id, server time, and keyed hashes of the before/after states (never the states themselves).
+ Each record's hash is an HMAC under a server key the database does not hold, so someone who can write to the database
+ but lacks the key cannot rewrite the chain and recompute it; the table refuses updates, deletes, truncation and unkeyed
+ records. Verification reports the first break (an edited, removed, reordered or forged record, a plain-hash record, a
+ record under an unknown key) and compares the chain with recorded checkpoints, so records removed from the end are
+ caught; the verify command prints each chain head to keep outside the database. Plain-hash records (from before the
+ chain was keyed) are accepted only by a development database that allows them explicitly; production refuses that
+ setting. An Owner or System Administrator reads the whole organization's log, exports it as CSV and verifies it; a
+ General Manager reads their premises' events. In the export a cell starting with = + - @, a tab or a carriage return
+ is prefixed with ' so a spreadsheet never runs it (a reason starting with "-" shows as '-…). Reading by others is refused; exports and verifications are themselves recorded.
+ Sign-in and terminal events are in the structured log, not yet the chain. Reason codes come with the actions that need
+ them (price override, write-off, refund).
+
  14.4 Backup and recovery
      Control                           Requirement
 

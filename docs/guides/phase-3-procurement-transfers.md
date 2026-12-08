@@ -34,6 +34,8 @@ over-receipt refused, GTIN mismatch needs a reason. Run ledger-security-reviewer
 
 ## Step 3.3 — Supplier invoices and payables
 
+> **Moved to Release 2 on 7 Dec 2026** (Step 1.9 re-plan, for a 17 May 2027 pilot go-live). Skip this step in Release 1; the prompt is kept here for Release 2. Goods receipt (Step 3.2) still records invoice quantity and price and flags differences.
+
 ```text
 Add supplier invoices linked to PO and goods receipt (3-way match: quantity and
 price differences flagged), payables ageing and payment recording. No general
@@ -55,6 +57,8 @@ Run ledger-security-reviewer.
 **You check:** dispatch 30, receive 28 + 2 damaged; the transfer ends in Discrepancy until resolved.
 
 ## Step 3.5 — Labels and printing
+
+> **Moved to Release 2 on 7 Dec 2026** (Step 1.9 re-plan). Skip this step in Release 1; the prompt is kept here for Release 2. Receipt printing (ESC/POS through the print agent) is built in Step 4.1 instead, and the hardware tests become a blocker before Step 4.1.
 
 ```text
 Build label printing per docs/spec/07-barcode-printing.md: product name, internal

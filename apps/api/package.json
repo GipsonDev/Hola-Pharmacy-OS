@@ -6,14 +6,25 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
+    "audit:verify": "tsx src/audit-verify.ts",
+    "create-owner": "tsx src/create-owner.ts",
+    "seed:demo-catalogue": "tsx src/seed-demo-catalogue.ts",
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run --exclude '**/*.db.test.ts'",
+    "test:db": "vitest run .db.test.ts --no-file-parallelism --test-timeout=30000 --hook-timeout=120000"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.29",
+    "@better-auth/drizzle-adapter": "1.7.29",
+    "@better-auth/utils": "0.5.1",
+    "@fastify/rate-limit": "11.3.0",
     "@hola/db": "workspace:*",
     "@hola/domain": "workspace:*",
     "@hola/rules": "workspace:*",
+    "@node-rs/argon2": "2.2.2",
+    "better-auth": "1.7.29",
     "fastify": "^5.12.8",
+    "jose": "6.2.19",
     "zod": "^4.6.7"
   },
   "devDependencies": {

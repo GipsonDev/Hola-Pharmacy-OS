@@ -30,14 +30,23 @@ export type Premises = {
   licenceStatus: LicenceStatus
   /** ISO date (YYYY-MM-DD) */
   licenceExpiry: string | null
+  /** The PIC's name as recorded (display). */
   picAssignment: string | null
+  /** The named PIC: a user holding the Superintendent / PIC role here (Step 1.6). The gate uses this. */
+  picUserId: string | null
   sellingEnabled: boolean
 }
 
 export type CredentialStatus = 'Pending verification' | 'Verified' | 'Expired' | 'Suspended'
 
+/** Professional designations (§3.3), separate from app roles. Pending superintendent confirmation. */
+export const CREDENTIAL_DESIGNATIONS = ['Pharmacist', 'Pharmaceutical Technologist', 'Pharmaceutical Assistant', 'ADDO Dispenser'] as const
+export type CredentialDesignation = (typeof CREDENTIAL_DESIGNATIONS)[number]
+
 export type ProfessionalCredential = {
+  userId: string
   premisesId: string
+  designation: CredentialDesignation
   status: CredentialStatus
   /** ISO date (YYYY-MM-DD) */
   expiry: string
@@ -55,14 +64,20 @@ export type BatchBalance = {
   expiry: string
 }
 
-export type RuleVersionStatus = 'Draft' | 'Pending review' | 'Approved' | 'Suspended'
+/** Regulatory rule version lifecycle (spec §3.2, §3.4; Step 2.2). Suspended is final for that version. */
+export const RULE_VERSION_STATUSES = ['Draft', 'Pending review', 'Approved', 'Suspended'] as const
+export type RuleVersionStatus = (typeof RULE_VERSION_STATUSES)[number]
 
 export type RuleVersion = {
+  /** Present when the version comes from the database; sales record it (AC-05). */
+  id?: string
   productId: string
   version: number
   status: RuleVersionStatus
   permittedCategories: PremisesCategory[]
   prescriptionRequired: boolean
+  /** A controlled medicine: stronger controls apply at dispensing (Phase 4). */
+  controlled?: boolean
   /** ISO dates (YYYY-MM-DD) */
   effectiveFrom: string
   effectiveTo: string | null
@@ -74,3 +89,10 @@ export type Pack = {
   /** Base units contained in one of this pack, a positive whole number */
   factor: number
 }
+
+/** Catalogue lifecycle (spec §6.5). Only Active products are sellable; Withdrawn is final. */
+export const PRODUCT_LIFECYCLES = ['Draft', 'Reviewed', 'Approved', 'Active', 'Suspended', 'Withdrawn'] as const
+export type ProductLifecycle = (typeof PRODUCT_LIFECYCLES)[number]
+
+export const PRODUCT_CATEGORIES = ['Medicine', 'Medical supply', 'Cosmetic', 'Other'] as const
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number]

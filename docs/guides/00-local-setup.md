@@ -64,10 +64,74 @@ pnpm --filter @hola/pos dev     # http://localhost:5174
 - Keep permission prompts on. Approve file edits, but read every `git push`, `pnpm add` and migration command before approving.
 - The Playwright MCP server in `.mcp.json` starts on first use (it needs `npx` and downloads a browser the first time).
 
-## 6. Fresh database
+## 6. Database roles and sign-in settings
+
+The API never connects as the database owner: superusers and roles with `BYPASSRLS` skip row-level security, which is what keeps organizations apart (AC-01).
+
+| Role | What it is | Created by |
+| --- | --- | --- |
+| Migration owner (`hola` locally) | Owns the schema and runs `pnpm db:migrate`. Must be superuser or have `BYPASSRLS` (migration 0002 checks), because the login lookup function runs with its rights. | Docker locally; your hosting setup in production |
+| `hola_app` | Group role with the API's table privileges. No login. | Migration 0002 |
+| `hola_api` (name from `API_DATABASE_URL`) | The login the API uses. Member of `hola_app`, never superuser or `BYPASSRLS`. | `pnpm db:roles` |
+
+After migrating, and whenever the API password changes:
+
+```bash
+pnpm db:migrate
+pnpm db:roles   # reads DATABASE_URL (owner) and API_DATABASE_URL (API login) from .env
+```
+
+Then fill the sign-in settings in `.env` (see `.env.example`): `BETTER_AUTH_SECRET` (at least 32 random characters, never committed), `BETTER_AUTH_URL` and `AUTH_TRUSTED_ORIGINS`. The API refuses to start without `API_DATABASE_URL`, `BETTER_AUTH_SECRET` and `TERMINAL_JWT_KEYS`.
+
+**The first Owner.** Create the organization and its first Owner with one command (reads `.env`; the password is asked for at a hidden prompt):
+
+```bash
+pnpm --filter @hola/api create-owner --organization "Hola Pharmacy" --login-code hola --name "<Owner's name>" --staff-number owner01
+```
+
+Then open http://localhost:5173 and sign in as `hola.owner01`: you choose your own password, then set up two-step verification. Everyone else is added from the People screens. The command refuses an organization that already has an Owner with a login; if it stops before the login is created, run it again with the same organization, login code and name (only while the organization is untouched since).
+
+Whoever runs the command knows the first password until the Owner changes it. In production:
+- The Owner signs in straight away, in person, chooses their own password and scans the two-step code with their own phone.
+- Run it on a trusted administration host with `NODE_ENV=production`, `DATABASE_URL` from the secret store and the production `AUDIT_HMAC_KEY` (production also checks the password against known breaches).
+- Then run `pnpm --filter @hola/api audit:verify --org <organization id>` and keep the printed chain head outside the database.
+
+**Demo catalogue (development only).** To try the catalogue screens, seed one fictional product with a box → strip → tablet hierarchy (labelled demo, left in Draft; refused when `NODE_ENV=production`; running it again changes nothing):
+
+```bash
+pnpm --filter @hola/api seed:demo-catalogue --login-code hola
+```
+
+The seed's audit record is written under the Owner's id with correlation `setup:seed-demo-catalogue`, so the history shows it as a setup action, not something the Owner did in the app. A demo product can be reviewed but never approved or sold. Since Step 2.2 the seed also gives it one rule version, submitted for review and labelled "Fictional demo — pharmacist to confirm"; running the seed again on an organization seeded earlier adds it. Database migration 0020 must be applied first (`pnpm db:migrate`).
+
+The login code (2–12 lowercase letters or digits) begins every login of the organization (`<login code>.<staff number>`), so staff numbers only need to be unique within it. It can never change afterwards, so choose it carefully.
+
+**Owner break-glass.** If an attack keeps an Owner locked out, the database owner can clear that Owner's locks (Owner accounts only; logged in `auth.break_glass_log`):
+
+```bash
+pnpm db:break-glass --login hola.owner-001 --reason "Owner locked out by repeated attempts, identity confirmed in person"
+```
+
+In production, use a long random password for the API role, keep it and `BETTER_AUTH_SECRET` in the host's secret store, and run `pnpm db:roles` from the deployment, not from a laptop.
+
+## 7. Fresh database
 
 To start over with an empty database:
 
 ```bash
 docker compose down -v && docker compose up -d postgres && pnpm db:migrate
 ```
+
+### "Migration … was edited after it was applied", but nobody edited it
+
+Before the migrator normalised line endings, a database migrated from a Windows checkout (CRLF) stored a different checksum than a Linux checkout (LF) produces. Migrations are now always checked out with LF (`packages/db/migrations/.gitattributes`) and checksummed as LF. If your local database was created before that change:
+
+1. Re-check out the migrations so your copies follow the new LF rule (this changes no content; it keeps `git status` clean and lets the line-ending test in `pnpm check` pass):
+
+   ```powershell
+   Remove-Item packages/db/migrations/*.sql; git checkout -- packages/db/migrations
+   ```
+
+2. Reset the local database with the "Fresh database" command above. This deletes all local data.
+
+Never do this to a shared or production database: there, compare the file with the applied version and ask before changing anything.

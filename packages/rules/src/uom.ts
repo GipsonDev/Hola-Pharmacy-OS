@@ -1,4 +1,5 @@
 import type { Pack } from '@hola/domain'
+import { packProblems, type PackProblem } from './catalogue.ts'
 
 /**
  * Unit-of-measure conversion (spec §6.4, AC-09). Stock is held in whole base
@@ -14,15 +15,17 @@ export function baseUnits(packQuantity: number, pack: Pack): number {
   return packQuantity * pack.factor
 }
 
-/** Validate a pack hierarchy: unique codes, positive whole factors, exactly one base unit (factor 1). */
+const PACK_PROBLEM_WORDS: Record<PackProblem['code'], (pack: string) => string> = {
+  pack_code_invalid: (p) => `Pack code ${p} must be 1–12 upper-case letters, digits or hyphens`,
+  pack_code_duplicate: (p) => `Duplicate pack code ${p}`,
+  pack_label_required: (p) => `Pack ${p} needs a label`,
+  pack_factor_invalid: (p) => `Pack ${p} needs a positive whole factor`,
+  pack_factor_duplicate: (p) => `Pack ${p} has the same size as another pack`,
+  pack_base_missing: () => 'Exactly one pack must be the base unit (factor 1)',
+  pack_not_whole_multiple: (p) => `Pack ${p} must hold a whole number of the next smaller pack`,
+}
+
+/** Validate a pack hierarchy (see packProblems), as English sentences. */
 export function validatePacks(packs: ReadonlyArray<Pack>): string[] {
-  const problems: string[] = []
-  const codes = new Set<string>()
-  for (const p of packs) {
-    if (codes.has(p.code)) problems.push(`Duplicate pack code ${p.code}`)
-    codes.add(p.code)
-    if (!Number.isSafeInteger(p.factor) || p.factor <= 0) problems.push(`Pack ${p.code} needs a positive whole factor`)
-  }
-  if (packs.filter((p) => p.factor === 1).length !== 1) problems.push('Exactly one pack must be the base unit (factor 1)')
-  return problems
+  return packProblems(packs).map((p) => PACK_PROBLEM_WORDS[p.code](p.pack ?? ''))
 }
