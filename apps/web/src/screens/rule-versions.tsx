@@ -241,6 +241,7 @@ function VersionCard({ p, v, list }: { p: Product; v: RuleVersionView; list: Rul
           label={t(MOVE_LABEL[to])}
           note={t(CONFIRM[to], { version: v.version, product: productTitle(p) })}
           pending={move.isPending}
+          disabled={stale}
           error={stale ? CHANGED : move.error}
           onCancel={() => setOpened(null)}
           onConfirm={(reason) => move.mutate({ to, revision: opened!.revision, reason })}
@@ -394,10 +395,11 @@ const BLANK: RuleVersionContent = {
 
 function AddVersion({ p, list, onDone }: { p: Product; list: RuleVersionList; onDone: () => void }) {
   const t = useT()
-  // Filled in from the latest version (newest first), starting today: the source must be checked again.
+  // Filled in from the approved version in force, never from a draft or a suspended one (security review of
+  // PR B), starting today: the source must be checked again. With none in force it starts blank.
   const [d, setD] = useState<RuleDraft>(() => {
-    const latest = list.versions[0] ?? BLANK
-    return { ...draftOf(latest), sourceCheckedOn: '', effectiveFrom: list.today, effectiveTo: '' }
+    const inForce = list.versions.find((v) => v.id === list.inForceId && v.status === 'Approved') ?? BLANK
+    return { ...draftOf(inForce), sourceCheckedOn: '', effectiveFrom: list.today, effectiveTo: '' }
   })
   const add = useChange(
     async () => {

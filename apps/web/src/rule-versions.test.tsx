@@ -176,6 +176,18 @@ describe('sale rule versions on the product page (Step 2.2 PR B, AC-05, AC-06)',
     })
   })
 
+  it('a new version never copies a suspended version: with none approved in force it starts blank (security review of PR B)', async () => {
+    signedInAs(owner())
+    const suspended = version({ status: 'Suspended', controlled: true, allowed: { edit: false, moves: [] } })
+    page({ versions: [suspended], inForceId: 'v1' }, { edit: true, approver: false, owner: true })
+    await open(`/catalogue/${ID}`)
+    const region = await rulesRegion()
+    fireEvent.click(await within(region).findByRole('button', { name: 'New version' }))
+    expect((within(region).getByLabelText('Retail pharmacy') as HTMLInputElement).checked).toBe(false)
+    expect((within(region).getByLabelText('Controlled medicine') as HTMLInputElement).checked).toBe(false)
+    expect((within(region).getByLabelText('Source reference') as HTMLInputElement).value).toBe('')
+  })
+
   it('editing a Draft sends only what changed, with the revision it was opened from', async () => {
     signedInAs(owner())
     page({ versions: [version()], inForceId: null }, { edit: true, approver: false, owner: true })
@@ -223,7 +235,7 @@ describe('sale rule versions on the product page (Step 2.2 PR B, AC-05, AC-06)',
     await open(`/catalogue/${ID}`)
     const region = await rulesRegion()
     const v1 = await card(1)
-    expect(within(v1).getByText(/Controlled: a pharmacist with a valid credential/)).toBeTruthy()
+    expect(within(v1).getByText(/Controlled: the pharmacist in charge at the premises/)).toBeTruthy()
     expect(within(region).queryByRole('button')).toBeNull()
     await act(() => setLanguage('sw'))
     const sw = await screen.findByRole('region', { name: 'Kanuni za uuzaji' })
