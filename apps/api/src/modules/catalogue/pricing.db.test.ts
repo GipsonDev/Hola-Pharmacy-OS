@@ -95,7 +95,7 @@ const C = '/v1/catalogue'
 type Err = { error: { code: string } }
 type Pack = { id: string; code: string }
 type Product = { id: string; revision: number; taxCode: string; taxCodeConfirmedBy: string | null; taxCodeConfirmedAt: string | null; packs: Pack[]; allowed: { setTaxCode: boolean } }
-type Row = { productId: string; active: boolean; revision: number; minQty: number | null; reorderPoint: number | null; maxQty: number | null }
+type Row = { productId: string; warning: string | null; active: boolean; revision: number; minQty: number | null; reorderPoint: number | null; maxQty: number | null }
 const code = (r: { json: () => unknown }) => (r.json() as Err).error.code
 
 /** A Draft product (Owner) with Tablet and Box packs; optionally made Active with an approved rule version for retail. */
@@ -146,7 +146,7 @@ const eligibility = async (productId: string, premises: string, who = 'owner_a')
   (await call('GET', `${C}/eligibility?productId=${productId}&premisesId=${ids[premises]!}`, { jar: jars[who]! })).json() as {
     status: string
     inAssortment: boolean
-    prices: Array<{ code: string; priceTzs: number | null; source: string | null }>
+    prices: Array<{ code: string; priceTzs: number | null; source: string | null; priced: boolean }>
   }
 
 describe('tax codes (ADR 0008)', () => {
@@ -184,6 +184,8 @@ describe('premises assortment (spec §6.2)', () => {
     expect(code(await addRow('owner_a', 'one_a', p.id, { minQty: 30, reorderPoint: 20, maxQty: 200 }))).toBe('assortment_levels_order')
     expect(code(await addRow('owner_a', 'one_a', p.id, { minQty: 2.5 }))).toBe('assortment_level_not_whole')
     const row = (await addRow('owner_a', 'one_a', p.id, { reorderPoint: 20, maxQty: 200 })).json() as Row
+    // A range may be set up before a rule version is approved: allowed, with a warning (compliance review).
+    expect(row.warning).toBe('range_no_rule_version')
     const path = `${C}/premises/${ids.one_a!}/assortment/${p.id}`
     expect(code(await call('PATCH', path, { jar: jars.gm_a!, body: { active: false, revision: row.revision + 1 } }))).toBe('assortment_changed')
     const off = (await call('PATCH', path, { jar: jars.gm_a!, body: { active: false, revision: row.revision } })).json() as Row
@@ -200,10 +202,10 @@ describe('prices: whole TZS per pack, by date and premises (V2.1 §3)', () => {
   it('a product not in a premises\' assortment cannot be sold there; each pack needs its own price', async () => {
     const p = await product({ active: true })
     expect(await eligibility(p.id, 'one_a')).toMatchObject({ status: 'notInAssortment', inAssortment: false })
-    await addRow('owner_a', 'one_a', p.id)
+    expect(((await addRow('owner_a', 'one_a', p.id)).json() as Row).warning).toBeNull()
     const e = await eligibility(p.id, 'one_a')
     expect(e).toMatchObject({ status: 'eligible', inAssortment: true })
-    expect(e.prices.map((k) => [k.code, k.priceTzs])).toEqual([['BOX', null], ['TAB', null]])
+    expect(e.prices.map((k) => [k.code, k.priceTzs, k.priced])).toEqual([['BOX', null, false], ['TAB', null, false]])
     await setPrice('owner_a', p.id, { packId: pack(p, 'BOX'), premisesId: null, priceTzs: 20_000 })
     expect((await eligibility(p.id, 'one_a')).prices.map((k) => [k.code, k.priceTzs])).toEqual([['BOX', 20_000], ['TAB', null]])
   })

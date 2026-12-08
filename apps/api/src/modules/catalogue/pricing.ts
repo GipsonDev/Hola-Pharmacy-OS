@@ -15,13 +15,16 @@ import {
   canSetTaxCode,
   canViewPremises,
   priceProblems,
+  rangeWarning,
   resolvePrice,
   type AssortmentLevels,
+  type RangeWarning,
   type PriceEntry,
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
 import { getPremises, OrgError } from '../organization/service.ts'
+import { ruleVersionsOf } from './rule-versions.ts'
 import { audit as auditProduct, CatalogueError, detail, loadProduct, rightsOf, tenant, type CatalogueDeps, type ProductDetail } from './service.ts'
 
 const ISO = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
@@ -63,7 +66,9 @@ export async function setTaxCode(
     const confirmedBy = input.confirmed ? c.userId : null
     const unchanged = input.taxCode === before.taxCode && (before.taxCodeConfirmedBy !== null) === input.confirmed
     if (unchanged) return detail(before, rights)
-    await t`update master_products set tax_code = ${input.taxCode}, tax_code_confirmed_by = ${confirmedBy} where id = ${productId}`
+    // A changed code is provisional until confirmed again (migration 0021): change it first, then confirm.
+    if (input.taxCode !== before.taxCode) await t`update master_products set tax_code = ${input.taxCode}, tax_code_confirmed_by = null where id = ${productId}`
+    await t`update master_products set tax_code_confirmed_by = ${confirmedBy} where id = ${productId}`
     const after = await loadProduct(t, productId)
     await auditProduct(t, c, after, 'catalogue.tax_code_set', { before: { taxCode: before.taxCode, taxCodeConfirmedBy: before.taxCodeConfirmedBy } })
     return detail(after, rights)
@@ -97,6 +102,11 @@ export type AssortmentRow = AssortmentLevels & {
   }
   /** Packs in use, largest first. */
   packs: Array<{ id: string; code: string; label: string; factor: number }>
+  /**
+   * Why the product still cannot be sold here under today's rule version, or null (a warning only: the sale
+   * check refuses it anyway; compliance review of Step 2.3).
+   */
+  warning: RangeWarning | null
 }
 
 export type PriceEntryView = PriceEntry & {
@@ -152,7 +162,15 @@ const assortmentRow = (r: Record<string, unknown>): AssortmentRow => ({
     taxCodeConfirmed: r.tax_code_confirmed as boolean,
   },
   packs: r.packs as AssortmentRow['packs'],
+  warning: null,
 })
+
+/** Adds each row's range warning for a premises of `category` (rule versions in force now). */
+async function warned(t: TransactionSql, rows: AssortmentRow[], category: PremisesCategory): Promise<AssortmentRow[]> {
+  const versions = await ruleVersionsOf(t, [...new Set(rows.map((r) => r.productId))])
+  const at = new Date()
+  return rows.map((r) => ({ ...r, warning: rangeWarning(versions, r.productId, category, at) }))
+}
 
 const PRICE_COLUMNS = (t: TransactionSql) => t`
   id, premises_id, product_id, pack_id, price_tzs, follows_organization, effective_from::text as effective_from, status, reason, created_by,
@@ -185,7 +203,7 @@ async function loadRow(t: TransactionSql, premisesId: string, productId: string,
 }
 
 function auditRow(t: TransactionSql, c: Caller, r: AssortmentRow, action: string, before?: unknown) {
-  const { product: _p, packs: _k, ...state } = r
+  const { product: _p, packs: _k, warning: _w, ...state } = r
   return appendAudit(t, c.organizationId, {
     ...actorOf(c),
     premisesId: r.premisesId,
@@ -206,8 +224,12 @@ function checkLevels(l: AssortmentLevels) {
 export async function listAssortment(deps: CatalogueDeps, c: Caller, premisesId: string): Promise<AssortmentList> {
   const premises = await premisesFor(deps, c, premisesId)
   return tenant(deps, c, async (t) => {
-    const rows = (await t`select ${ASSORTMENT_COLUMNS(t)} from premises_assortments a join master_products p on p.id = a.product_id
-      where a.premises_id = ${premisesId} order by a.active desc, lower(p.generic_name), p.strength nulls first, p.product_number`).map(assortmentRow)
+    const rows = await warned(
+      t,
+      (await t`select ${ASSORTMENT_COLUMNS(t)} from premises_assortments a join master_products p on p.id = a.product_id
+        where a.premises_id = ${premisesId} order by a.active desc, lower(p.generic_name), p.strength nulls first, p.product_number`).map(assortmentRow),
+      premises.category,
+    )
     const productIds = rows.map((r) => r.productId)
     const prices = productIds.length
       ? (await t`select ${PRICE_COLUMNS(t)} from price_entries where product_id = any(${productIds}::uuid[])
@@ -230,7 +252,7 @@ export async function addToAssortment(
   premisesId: string,
   input: { productId: string } & AssortmentLevels,
 ): Promise<AssortmentRow> {
-  await premisesFor(deps, c, premisesId)
+  const premises = await premisesFor(deps, c, premisesId)
   if (!canManageAssortment(c.access, premisesId)) throw new CatalogueError(403, 'not_permitted')
   checkLevels(input)
   return tenant(deps, c, async (t) => {
@@ -244,9 +266,9 @@ export async function addToAssortment(
       if ((e as { code?: string }).code === '23505') throw new CatalogueError(409, 'assortment_exists')
       throw e
     }
-    const row = (await loadRow(t, premisesId, input.productId))!
-    await auditRow(t, c, row, 'catalogue.assortment_added')
-    return row
+    const [row] = await warned(t, [(await loadRow(t, premisesId, input.productId))!], premises.category)
+    await auditRow(t, c, row!, 'catalogue.assortment_added')
+    return row!
   })
 }
 
@@ -254,7 +276,7 @@ export type AssortmentChange = { active?: boolean | undefined; minQty?: number |
 
 /** Changes a premises' assortment row: stock levels, or stops / starts stocking the product. Names the revision seen. */
 export async function updateAssortment(deps: CatalogueDeps, c: Caller, premisesId: string, productId: string, change: AssortmentChange): Promise<AssortmentRow> {
-  await premisesFor(deps, c, premisesId)
+  const premises = await premisesFor(deps, c, premisesId)
   if (!canManageAssortment(c.access, premisesId)) throw new CatalogueError(403, 'not_permitted')
   return tenant(deps, c, async (t) => {
     const before = await loadRow(t, premisesId, productId, true)
@@ -266,15 +288,17 @@ export async function updateAssortment(deps: CatalogueDeps, c: Caller, premisesI
       reorderPoint: change.reorderPoint === undefined ? before.reorderPoint : change.reorderPoint,
       maxQty: change.maxQty === undefined ? before.maxQty : change.maxQty,
     }
-    if (next.active === before.active && next.minQty === before.minQty && next.reorderPoint === before.reorderPoint && next.maxQty === before.maxQty) return before
+    if (next.active === before.active && next.minQty === before.minQty && next.reorderPoint === before.reorderPoint && next.maxQty === before.maxQty) {
+      return (await warned(t, [before], premises.category))[0]!
+    }
     checkLevels(next)
     if (next.active && !before.active && before.product.lifecycle === 'Withdrawn') throw new CatalogueError(409, 'product_withdrawn')
     await t`update premises_assortments set active = ${next.active}, min_qty = ${next.minQty}, reorder_point = ${next.reorderPoint},
       max_qty = ${next.maxQty}, updated_by = ${c.userId} where id = ${before.id}`
-    const after = (await loadRow(t, premisesId, productId))!
-    const { product: _p, packs: _k, ...state } = before
-    await auditRow(t, c, after, 'catalogue.assortment_updated', state)
-    return after
+    const [after] = await warned(t, [(await loadRow(t, premisesId, productId))!], premises.category)
+    const { product: _p, packs: _k, warning: _w, ...state } = before
+    await auditRow(t, c, after!, 'catalogue.assortment_updated', state)
+    return after!
   })
 }
 
@@ -386,7 +410,9 @@ export async function packPricesNow(
   t: TransactionSql,
   premisesId: string,
   productId: string,
-): Promise<Array<{ packId: string; code: string; label: string; factor: number; priceTzs: number | null; source: 'premises' | 'organization' | null; priceEntryId: string | null }>> {
+): Promise<
+  Array<{ packId: string; code: string; label: string; factor: number; priceTzs: number | null; source: 'premises' | 'organization' | null; priceEntryId: string | null; priced: boolean }>
+> {
   const day = await today(t)
   const packs = await t`select id, code, label, factor from product_packs where product_id = ${productId} and retired_on is null order by factor desc`
   const entries = (await t`select ${PRICE_COLUMNS(t)} from price_entries where product_id = ${productId}
@@ -401,6 +427,8 @@ export async function packPricesNow(
       priceTzs: p?.priceTzs ?? null,
       source: p?.source ?? null,
       priceEntryId: p?.entryId ?? null,
+      // A pack without a price is never sold, whatever the eligibility status (security review of Step 2.3).
+      priced: p !== null,
     }
   })
 }

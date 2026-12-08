@@ -48,6 +48,11 @@ begin
   end if;
   -- Confirming names who confirmed; the time is the server's. Each change of the code says again whether it
   -- is confirmed (the API sends both together).
+  -- A new code is never credited to whoever confirmed the old one (security review): it is provisional until
+  -- confirmed again, in a separate statement.
+  if new.tax_code is distinct from old.tax_code and new.tax_code_confirmed_by is not distinct from old.tax_code_confirmed_by then
+    new.tax_code_confirmed_by := null;
+  end if;
   if new.tax_code is distinct from old.tax_code or new.tax_code_confirmed_by is distinct from old.tax_code_confirmed_by then
     if new.tax_code_confirmed_by is not null and not exists (
          select 1 from public.users u where u.id = new.tax_code_confirmed_by and u.organization_id = new.organization_id) then
@@ -139,6 +144,11 @@ end $$;
 
 create trigger premises_assortments_checks before insert or update on premises_assortments
   for each row execute function premises_assortment_checks();
+-- Rows are deactivated, never deleted, not even by the database owner (security review of Step 2.3).
+create trigger premises_assortments_no_delete before delete on premises_assortments
+  for each row execute function forbid_mutation();
+create trigger premises_assortments_no_truncate before truncate on premises_assortments
+  for each statement execute function forbid_mutation();
 
 revoke insert, update, delete on premises_assortments from hola_app;
 grant select on premises_assortments to hola_app;
@@ -237,6 +247,11 @@ end $$;
 
 create trigger price_entries_checks before insert or update on price_entries
   for each row execute function price_entry_checks();
+-- Price history is what past sales relied on: never deleted, not even by the database owner (security review).
+create trigger price_entries_no_delete before delete on price_entries
+  for each row execute function forbid_mutation();
+create trigger price_entries_no_truncate before truncate on price_entries
+  for each statement execute function forbid_mutation();
 
 revoke insert, update, delete on price_entries from hola_app;
 grant select on price_entries to hola_app;

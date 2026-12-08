@@ -9,6 +9,7 @@ import {
   canManagePrices,
   canSetTaxCode,
   defaultTaxCode,
+  rangeWarning,
   priceProblems,
   resolvePrice,
   type PriceEntry,
@@ -118,6 +119,19 @@ describe('assortment stock levels (Step 2.3)', () => {
     expect(assortmentProblems({ minQty: 30, reorderPoint: 20, maxQty: 100 })).toEqual(['assortment_levels_order'])
     expect(assortmentProblems({ minQty: null, reorderPoint: 100, maxQty: 100 })).toEqual(['assortment_levels_order'])
     expect(assortmentProblems({ minQty: null, reorderPoint: null, maxQty: 0 })).toEqual(['assortment_levels_order'])
+  })
+})
+
+describe('a range that the rule version does not allow is flagged (compliance review of Step 2.3)', () => {
+  const v = (over: Partial<RuleVersion> = {}): RuleVersion => ({
+    productId: 'amox', version: 1, status: 'Approved', permittedCategories: ['Retail Pharmacy'], prescriptionRequired: false, effectiveFrom: '2026-12-01', effectiveTo: null, ...over,
+  })
+  const at = new Date('2026-12-08T09:00:00Z')
+  it('warns when no version is in force, when it is suspended, or when it does not permit the premises type', () => {
+    expect(rangeWarning([], 'amox', 'Retail Pharmacy', at)).toBe('range_no_rule_version')
+    expect(rangeWarning([v({ status: 'Suspended' })], 'amox', 'Retail Pharmacy', at)).toBe('range_rule_suspended')
+    expect(rangeWarning([v()], 'amox', 'ADDO', at)).toBe('range_not_permitted_here')
+    expect(rangeWarning([v()], 'amox', 'Retail Pharmacy', at)).toBeNull()
   })
 })
 

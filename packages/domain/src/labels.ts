@@ -183,6 +183,15 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     sw: 'Viwango vya stoo vifuate mpangilio: kiwango cha chini ≤ kiwango cha kuagiza < kiwango cha juu, na cha juu kiwe zaidi ya sifuri',
   },
   assortment_exists: { en: 'This premises already has this product: change it in the list', sw: 'Tawi hili tayari lina bidhaa hii: ibadilishe kwenye orodha' },
+  range_no_rule_version: {
+    en: 'Not sold here yet: no approved rule version is in force for this product',
+    sw: 'Bado haiuzwi hapa: hakuna toleo la kanuni lililoidhinishwa linalotumika kwa bidhaa hii',
+  },
+  range_rule_suspended: { en: 'Not sold here: its rule version is suspended', sw: 'Haiuzwi hapa: toleo lake la kanuni limesimamishwa' },
+  range_not_permitted_here: {
+    en: 'Not sold here: its rule version does not permit this premises type',
+    sw: 'Haiuzwi hapa: toleo lake la kanuni haliruhusu aina hii ya tawi',
+  },
   assortment_not_found: { en: 'This premises does not have this product', sw: 'Tawi hili halina bidhaa hii' },
   assortment_changed: {
     en: 'This product\'s settings at the premises changed since you opened them; check them again before continuing',

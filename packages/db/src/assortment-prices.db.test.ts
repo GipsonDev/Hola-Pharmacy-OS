@@ -74,6 +74,10 @@ describe('tax codes (migration 0021, ADR 0008)', () => {
     const [after] = await owner`select tax_code, tax_code_confirmed_by, tax_code_confirmed_at from master_products where id = ${m!.id}`
     expect(after).toMatchObject({ tax_code: 'E', tax_code_confirmed_by: ids.user_a })
     expect(after!.tax_code_confirmed_at).not.toBeNull()
+    // A new code is not credited to the previous confirmer: provisional until confirmed again.
+    await owner`update master_products set tax_code = 'C' where id = ${m!.id}`
+    const changed = await owner`select tax_code_confirmed_by, tax_code_confirmed_at from master_products where id = ${m!.id}`
+    expect(changed[0]).toMatchObject({ tax_code_confirmed_by: null, tax_code_confirmed_at: null })
   })
 
   it('refuses an unknown code and a confirmer from another organization', async () => {
@@ -95,6 +99,7 @@ describe('premises assortment (migration 0021)', () => {
     const [after] = await owner`select active, revision from premises_assortments where id = ${r!.id}`
     expect(after).toMatchObject({ active: false, revision: 2 })
     await expect(asA((t) => t`delete from premises_assortments where id = ${r!.id}`)).rejects.toThrow(/permission denied/)
+    await expect(owner`delete from premises_assortments where id = ${r!.id}`).rejects.toThrow(/append-only/)
   })
 
   it('refuses a premises or product of another organization, and a withdrawn product', async () => {
@@ -122,6 +127,8 @@ describe('price entries (migration 0021)', () => {
     await expect(asA((t) => t`update price_entries set price_tzs = 1 where id = ${e.id}`)).rejects.toThrow(/permission denied/)
     await expect(owner`update price_entries set price_tzs = 1 where id = ${e.id}`).rejects.toThrow(/never changes/)
     await expect(asA((t) => t`delete from price_entries where id = ${e.id}`)).rejects.toThrow(/permission denied/)
+    await expect(owner`delete from price_entries where id = ${e.id}`).rejects.toThrow(/append-only/)
+    await expect(owner`truncate price_entries`).rejects.toThrow(/append-only/)
   })
 
   it('refuses back-dated, zero and too high prices', async () => {

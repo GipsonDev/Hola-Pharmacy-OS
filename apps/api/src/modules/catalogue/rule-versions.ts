@@ -121,6 +121,13 @@ async function versionsOf(t: TransactionSql, productId: string): Promise<Row[]> 
   return rows.map(rowView)
 }
 
+/** The rule versions of several products, for checks that need the version in force (Step 2.3 range warnings). */
+export async function ruleVersionsOf(t: TransactionSql, productIds: ReadonlyArray<string>): Promise<RuleVersion[]> {
+  if (productIds.length === 0) return []
+  const rows = await t`select ${COLUMNS(t)} from regulatory_rule_versions where product_id = any(${productIds as string[]}::uuid[])`
+  return rows.map(rowView).map(asRule)
+}
+
 async function loadVersion(t: TransactionSql, productId: string, id: string, lock = false): Promise<Row> {
   const [r] = lock
     ? await t`select ${COLUMNS(t)} from regulatory_rule_versions where id = ${id} and product_id = ${productId} for update`

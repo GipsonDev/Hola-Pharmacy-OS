@@ -1,4 +1,5 @@
-import type { ProductCategory, TaxCode } from '@hola/domain'
+import type { PremisesCategory, ProductCategory, RuleVersion, TaxCode } from '@hola/domain'
+import { ruleVersionInForce } from './eligibility.ts'
 import type { StaffAccess } from './identity.ts'
 import { canEditPremises } from './organization.ts'
 
@@ -31,7 +32,9 @@ export type PriceEntry = {
 export type ResolvedPrice = { priceTzs: number; entryId: string; source: 'premises' | 'organization'; effectiveFrom: string }
 
 const latest = (entries: ReadonlyArray<PriceEntry>): PriceEntry | undefined =>
-  [...entries].sort((a, b) => (a.effectiveFrom === b.effectiveFrom ? b.createdAt.localeCompare(a.createdAt) : b.effectiveFrom.localeCompare(a.effectiveFrom)))[0]
+  [...entries].sort(
+    (a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+  )[0]
 
 /** The price of `packId` at `premisesId` on `day` (YYYY-MM-DD), or null: a pack without a price is not sold. */
 export function resolvePrice(entries: ReadonlyArray<PriceEntry>, q: { packId: string; premisesId: string; day: string }): ResolvedPrice | null {
@@ -63,6 +66,21 @@ export function priceProblems(p: { priceTzs: number; effectiveFrom: string }, to
 /** Only an entry that has not started can be cancelled: a price that applied stays in the history. */
 export function canCancelPrice(e: Pick<PriceEntry, 'status' | 'effectiveFrom'>, today: string): boolean {
   return e.status === 'Active' && e.effectiveFrom > today
+}
+
+export type RangeWarning = 'range_no_rule_version' | 'range_rule_suspended' | 'range_not_permitted_here'
+
+/**
+ * Why a product in a premises' range still cannot be sold there under the rule version in force on `at`, or
+ * null. A warning only: a range may be set up before a version is approved, and the sale check
+ * (productEligibility) refuses the sale whatever the range says (compliance review of Step 2.3).
+ */
+export function rangeWarning(versions: ReadonlyArray<RuleVersion>, productId: string, category: PremisesCategory, at: Date): RangeWarning | null {
+  const rule = ruleVersionInForce(versions, productId, at)
+  if (!rule) return 'range_no_rule_version'
+  if (rule.status === 'Suspended') return 'range_rule_suspended'
+  if (!rule.permittedCategories.includes(category)) return 'range_not_permitted_here'
+  return null
 }
 
 export type AssortmentLevels = { minQty: number | null; reorderPoint: number | null; maxQty: number | null }
