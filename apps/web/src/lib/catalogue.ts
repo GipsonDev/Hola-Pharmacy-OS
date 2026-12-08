@@ -1,4 +1,5 @@
-import type { PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus } from '@hola/domain'
+import type { PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus, TaxCode } from '@hola/domain'
+import type { AssortmentLevels, PriceEntry, RangeWarning } from '@hola/rules'
 import { api } from './api.ts'
 
 /** Shapes of /v1/catalogue (Phase 2 Step 2.1). The API decides what the caller may do; screens only show it. */
@@ -53,8 +54,12 @@ export type Product = ProductDetails & {
   suspendedBy: string | null
   suspendedAt: string | null
   suspendedAs: 'Owner' | 'Pharmacist' | null
+  /** VAT code (ADR 0008): provisional until the Owner confirms it. */
+  taxCode: TaxCode
+  taxCodeConfirmedBy: string | null
+  taxCodeConfirmedAt: string | null
   packs: CataloguePack[]
-  allowed: { edit: boolean; editClinical: boolean; addPack: boolean; moves: ProductLifecycle[] }
+  allowed: { edit: boolean; editClinical: boolean; addPack: boolean; moves: ProductLifecycle[]; setTaxCode: boolean }
 }
 export type CatalogueRights = { edit: boolean; approver: boolean; owner: boolean }
 export type NewPack = { code: string; label: string; factor: number; gtin: string | null }
@@ -65,6 +70,10 @@ export const productKey = (id: string) => ['catalogue', 'product', id]
 export const productKeys = (id: string) => [productKey(id), CATALOGUE_LIST]
 /** Under the product's key, so any change to the product reloads its rule versions too. */
 export const rulesKey = (id: string) => [...productKey(id), 'rules']
+export const pricesKey = (id: string) => [...productKey(id), 'prices']
+/** A premises' range; any price change reloads every range (a price may apply at many premises). */
+export const ASSORTMENTS = ['assortment']
+export const assortmentKey = (premisesId: string) => [...ASSORTMENTS, premisesId]
 
 const C = '/v1/catalogue'
 const enc = encodeURIComponent
@@ -92,7 +101,66 @@ export const catalogue = {
     api<RuleVersionView>(`${C}/products/${enc(id)}/rule-versions/${enc(versionId)}`, { method: 'PATCH', body: b }),
   moveRule: (id: string, versionId: string, b: { to: RuleVersionStatus; revision: number; reason?: string }) =>
     api<RuleVersionView>(`${C}/products/${enc(id)}/rule-versions/${enc(versionId)}/status`, { body: b }),
+  setTaxCode: (id: string, b: { taxCode: TaxCode; confirmed: boolean; revision: number }) => api<Product>(`${C}/products/${enc(id)}/tax-code`, { body: b }),
+  prices: (id: string) => api<PriceList>(`${C}/products/${enc(id)}/prices`),
+  addPrice: (id: string, b: NewPrice) => api<PriceEntryView>(`${C}/products/${enc(id)}/prices`, { body: b }),
+  cancelPrice: (id: string, entryId: string) => api<PriceEntryView>(`${C}/products/${enc(id)}/prices/${enc(entryId)}/cancel`, { body: {} }),
+  assortment: (premisesId: string) => api<AssortmentList>(`${C}/premises/${enc(premisesId)}/assortment`),
+  addToAssortment: (premisesId: string, b: { productId: string } & AssortmentLevels) =>
+    api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment`, { body: b }),
+  updateAssortment: (premisesId: string, productId: string, b: Partial<AssortmentLevels> & { active?: boolean; revision: number }) =>
+    api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment/${enc(productId)}`, { method: 'PATCH', body: b }),
 }
+
+/** Shapes of the Step 2.3 routes: price entries, a premises' range, tax codes. Prices are whole TZS. */
+export type PriceEntryView = PriceEntry & {
+  productId: string
+  reason: string | null
+  createdBy: string
+  cancelledBy: string | null
+  cancelledAt: string | null
+}
+export type PriceList = { entries: PriceEntryView[]; today: string; allowed: { organization: boolean } }
+export type NewPrice = {
+  packId: string
+  /** null: the organization price */
+  premisesId: string | null
+  priceTzs: number | null
+  followsOrganization: boolean
+  /** YYYY-MM-DD, today or later */
+  effectiveFrom: string
+  reason: string | null
+}
+export type AssortmentRow = AssortmentLevels & {
+  id: string
+  premisesId: string
+  productId: string
+  active: boolean
+  revision: number
+  createdBy: string
+  createdAt: string
+  updatedBy: string | null
+  updatedAt: string
+  product: Pick<ProductSummary, 'productNumber' | 'genericName' | 'brandName' | 'strength' | 'dosageForm' | 'category' | 'lifecycle' | 'demo' | 'baseUnit'> & {
+    taxCode: TaxCode
+    taxCodeConfirmed: boolean
+  }
+  /** Packs in use, largest first. */
+  packs: Array<{ id: string; code: string; label: string; factor: number }>
+  /** Why today's rule version still stops the sale here, or null. */
+  warning: RangeWarning | null
+}
+export type AssortmentList = {
+  premises: { id: string; code: string; name: string; category: PremisesCategory }
+  rows: AssortmentRow[]
+  prices: PriceEntryView[]
+  today: string
+  allowed: { manage: boolean; prices: boolean; organizationPrices: boolean }
+}
+
+const TZS = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+/** 8000 → "TZS 8,000" (whole shillings, never a fraction). */
+export const tzs = (n: number) => `TZS ${TZS.format(n)}`
 
 /** Shapes of /v1/catalogue/products/:id/rule-versions (Phase 2 Step 2.2). */
 export type RuleVersionContent = {

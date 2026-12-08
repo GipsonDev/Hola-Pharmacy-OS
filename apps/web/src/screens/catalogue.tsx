@@ -26,6 +26,7 @@ import {
 import { darTime, useLabels } from '../lib/labels.ts'
 import { people, PEOPLE_LIST } from '../lib/people.ts'
 import { access, useMe } from '../lib/premises.tsx'
+import { PricesSection, TaxSection } from './prices.tsx'
 import { RulesSection } from './rule-versions.tsx'
 
 /**
@@ -412,6 +413,8 @@ export function ProductDetail({ productId }: { productId: string }) {
       <RulesSection p={p} />
       <DetailsSection p={p} />
       <PacksSection p={p} />
+      <PricesSection p={p} />
+      <TaxSection p={p} />
     </div>
   )
 }
