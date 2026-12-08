@@ -107,7 +107,7 @@ pnpm --filter @hola/pos exec vite preview --port 5174 --strictPort
 
 Open http://localhost:5174 in Chrome or Edge.
 
-- [ ] Install: look for the install icon in the address bar. **Expected to fail today:** the POS manifest has no icons yet (`icons: []` in `apps/pos/vite.config.ts`) and browsers need 192 px and 512 px icons to offer install. Record "no install offered: missing icons" and continue.
+- [ ] Install: click the install icon in the address bar and install "Hola POS". It must open in its own window with the green "H" icon (a placeholder until real branding exists). After installing, run the persistent-storage check below again: browsers are more likely to grant it to an installed app.
 - [ ] Persistent storage: open DevTools (F12) → Console and run:
 
   ```js
@@ -127,7 +127,7 @@ Not a pilot counter: run these checks for comparison, in case tablets are consid
 2. On the PC, with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) installed: `adb reverse tcp:5174 tcp:5174`
 3. In Chrome on the tablet, open http://localhost:5174 and repeat the PC checks. For the console, open `chrome://inspect` on the PC and inspect the tablet's tab.
 
-- [ ] Install: same expected failure (missing icons)
+- [ ] Install: Chrome menu → **Install app** (or **Add to Home screen**); the icon appears on the home screen and opens without the browser bar
 - [ ] `persisted()`, `persist()`, `estimate()` results
 - [ ] Offline load: turn on airplane mode on the tablet (unplug USB first), reopen the app
 
