@@ -205,6 +205,44 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     en: 'A pharmacist has already authorized this product at this premises under its current rule version',
     sw: 'Mfamasia tayari ameidhinisha bidhaa hii katika tawi hili chini ya toleo lake la kanuni linalotumika',
   },
+  // Stock postings (Phase 2 Step 2.4): the posting service and post_stock.
+  posting_invalid: { en: 'This stock posting is not valid', sw: 'Uingizaji huu wa akiba si halali' },
+  idempotency_key_reused: {
+    en: 'This request key was already used for a different stock posting',
+    sw: 'Ufunguo huu wa ombi umeshatumika kwa uingizaji mwingine wa akiba',
+  },
+  insufficient_stock: {
+    en: 'Not enough stock: this would take a balance below zero',
+    sw: 'Akiba haitoshi: hili lingefanya salio kuwa chini ya sifuri',
+  },
+  reversal_not_allowed: {
+    en: 'This posting cannot be reversed: it is a reversal, or it was already reversed',
+    sw: 'Uingizaji huu hauwezi kurudishwa: ni urejesho, au tayari umerudishwa',
+  },
+  posting_not_found: { en: 'Stock posting not found', sw: 'Uingizaji wa akiba haukupatikana' },
+  posting_kind_not_allowed: {
+    en: 'A sale is posted only by the sale itself, never as a stock document',
+    sw: 'Mauzo huingizwa na mauzo yenyewe tu, si kama hati ya akiba',
+  },
+  posting_retry: {
+    en: 'The stock posting could not complete; nothing was posted. Send it again',
+    sw: 'Uingizaji wa akiba haukukamilika; hakuna kilichoingizwa. Tuma tena',
+  },
+  lines_invalid: { en: 'A stock document has 1 to 500 lines', sw: 'Hati ya akiba ina mistari 1 hadi 500' },
+  quantity_invalid: {
+    en: 'Enter a whole number of base units (not zero)',
+    sw: 'Weka idadi kamili ya vipimo vya msingi (si sifuri)',
+  },
+  location_unknown: { en: 'Stock location not found', sw: 'Mahali pa akiba hapakupatikana' },
+  batch_unknown: { en: 'Batch not found', sw: 'Bechi haikupatikana' },
+  location_not_allowed: {
+    en: 'This stock location cannot be used for this movement',
+    sw: 'Mahali hapa pa akiba hapawezi kutumika kwa mwendo huu',
+  },
+  batch_not_sellable: {
+    en: 'This batch cannot be sold: it is expired, recalled, quarantined or otherwise blocked',
+    sw: 'Bechi hii haiwezi kuuzwa: imeisha muda, imerejeshwa, imetengwa au imezuiwa',
+  },
   range_not_authorized: {
     en: 'This product has no authorization at this premises to withdraw',
     sw: 'Bidhaa hii haina idhini katika tawi hili ya kuondoa',
