@@ -117,22 +117,27 @@ describe('hola_app privileges (review of Step 1.2, finding 6)', () => {
     expect(renamed).toHaveLength(0)
   })
 
-  it('may add ledger rows, never change them; balances move only through movements', async () => {
+  it('posts ledger rows only through post_stock, never changes them; balances move only through movements', async () => {
     const org = ids.org_a!
     const [le] = await owner`insert into legal_entities (organization_id, legal_name) values (${org}, 'LE') returning id`
     const [p] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category)
       values (${org}, ${le!.id}, ${'P' + randomUUID().slice(0, 6)}, 'P', 'Retail Pharmacy') returning id`
     const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${org}, ${p!.id}, 'Main', 'Store') returning id`
     const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${org}, 'Demo product', 'tablet') returning id`
-    const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry, unit_cost_tzs)
-      values (${org}, ${prod!.id}, 'DEMO-1', '2028-06-30', 100) returning id`
+    const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry)
+      values (${org}, ${prod!.id}, 'DEMO-1', '2028-06-30') returning id`
     const key = randomUUID()
 
-    const [mv] = await withTenant(api, org, (tx) => tx`
-      insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
-        source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
-      values (${org}, 'purchase_receipt', ${loc!.id}, ${batch!.id}, 7, 'test', 'test', ${key}, ${ids.user_a!}, ${key}, now())
-      returning id`)
+    // Migration 0023: the API role writes the ledger only through post_stock.
+    await expect(
+      withTenant(api, org, (tx) => tx`
+        insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
+          source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
+        values (${org}, 'purchase_receipt', ${loc!.id}, ${batch!.id}, 7, 'test', 'test', ${key}, ${ids.user_a!}, ${key}, now())`),
+    ).rejects.toThrow(/permission denied/)
+    const lines = [{ movement_type: 'purchase_receipt', location_id: loc!.id, batch_id: batch!.id, quantity: 7 }]
+    const [posted] = await withTenant(api, org, (tx) => tx`select posting_id from post_stock(${key}, 'purchase_receipt', 'test', ${ids.user_a!}, null, null, false, ${tx.json(lines)})`)
+    const [mv] = await owner`select id from inventory_movements where posting_id = ${posted!.posting_id}`
     const [bal] = await withTenant(api, org, (tx) => tx`select on_hand from stock_balances where batch_id = ${batch!.id}`)
     expect(Number(bal!.on_hand)).toBe(7) // the SECURITY DEFINER trigger still projects the balance
 
@@ -194,8 +199,8 @@ describe('re-review of Step 1.2 (N1, N2, N4)', () => {
       values (${org}, ${le!.id}, ${'Q' + randomUUID().slice(0, 6)}, 'Q', 'Retail Pharmacy') returning id`
     const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${org}, ${p!.id}, 'Main', 'Store') returning id`
     const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${org}, 'Demo', 'tablet') returning id`
-    const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry, unit_cost_tzs)
-      values (${org}, ${prod!.id}, ${'B' + randomUUID().slice(0, 6)}, '2028-06-30', 100) returning id`
+    const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry)
+      values (${org}, ${prod!.id}, ${'B' + randomUUID().slice(0, 6)}, '2028-06-30') returning id`
     return { location: loc!.id as string, batch: batch!.id as string }
   }
 
@@ -212,12 +217,9 @@ describe('re-review of Step 1.2 (N1, N2, N4)', () => {
 
   it('N2 (AC-01): a movement naming another organization\'s location or batch is refused', async () => {
     const b = await stockFor(ids.org_b!)
-    const key = randomUUID()
+    const lines = [{ movement_type: 'purchase_receipt', location_id: b.location, batch_id: b.batch, quantity: 5 }]
     await expect(
-      withTenant(api, ids.org_a!, (tx) => tx`
-        insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
-          source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
-        values (${ids.org_a!}, 'purchase_receipt', ${b.location}, ${b.batch}, 5, 'test', 'test', ${key}, ${ids.user_a!}, ${key}, now())`),
+      withTenant(api, ids.org_a!, (tx) => tx`select * from post_stock(${randomUUID()}, 'purchase_receipt', 'test', ${ids.user_a!}, null, null, false, ${tx.json(lines)})`),
     ).rejects.toThrow(/another organization/)
     const [bal] = await owner`select count(*)::int as n from stock_balances where batch_id = ${b.batch}`
     expect(bal!.n).toBe(0)
@@ -296,25 +298,18 @@ describe('fourth review of Step 1.2', () => {
         values (${org}, ${le!.id}, ${'R' + randomUUID().slice(0, 6)}, 'R', 'Retail Pharmacy') returning id`
       const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${org}, ${p!.id}, 'Main', 'Store') returning id`
       const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${org}, 'Demo', 'tablet') returning id`
-      const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry, unit_cost_tzs)
-        values (${org}, ${prod!.id}, ${'R' + randomUUID().slice(0, 6)}, '2028-06-30', 100) returning id`
+      const [batch] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry)
+        values (${org}, ${prod!.id}, ${'R' + randomUUID().slice(0, 6)}, '2028-06-30') returning id`
       return { location: loc!.id as string, batch: batch!.id as string }
     }
-    const a = await stock(ids.org_a!)
     const b = await stock(ids.org_b!)
-    const kb = randomUUID()
-    const [mvB] = await owner`
-      insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
-        source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at)
-      values (${ids.org_b!}, 'purchase_receipt', ${b.location}, ${b.batch}, 4, 'test', 'test', ${kb}, ${ids.user_b!}, ${kb}, now())
-      returning id`
-    const ka = randomUUID()
+    const lines = [{ movement_type: 'purchase_receipt', location_id: b.location, batch_id: b.batch, quantity: 4 }]
+    const [postedB] = await withTenant(api, ids.org_b!, (tx) => tx`select posting_id from post_stock(${randomUUID()}, 'purchase_receipt', 'test', ${ids.user_b!}, null, null, false, ${tx.json(lines)})`)
+    // Migration 0023: reversals go through reverse_stock_posting, which finds postings in the session's organization only.
     await expect(
-      withTenant(api, ids.org_a!, (tx) => tx`
-        insert into inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
-          source_document_type, source_document_id, actor_user_id, idempotency_key, reverses_movement_id, occurred_at)
-        values (${ids.org_a!}, 'reversal', ${a.location}, ${a.batch}, -4, 'test', 'test', ${ka}, ${ids.user_a!}, ${ka}, ${mvB!.id}, now())`),
-    ).rejects.toThrow(/another organization/)
+      withTenant(api, ids.org_a!, (tx) => tx`select * from reverse_stock_posting(${randomUUID()}, ${postedB!.posting_id}, ${ids.user_a!}, 'Posted in error')`),
+    ).rejects.toThrow(/No such posting/)
+    expect(Number((await owner`select on_hand from stock_balances where batch_id = ${b.batch}`)[0]!.on_hand)).toBe(4)
   })
 
   it('break-glass refuses a suspended Owner and clears the Owner\'s TOTP lock', async () => {

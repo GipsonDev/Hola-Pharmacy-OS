@@ -105,6 +105,8 @@ export const AUDIT_ACTIONS = [
   'catalogue.assortment_authorization_withdrawn',
   'catalogue.price_set',
   'catalogue.price_cancelled',
+  'inventory.posted',
+  'inventory.reversed',
   'document.uploaded',
   'terminal.registered',
   'terminal.enrolled',

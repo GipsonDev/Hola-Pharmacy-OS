@@ -200,7 +200,27 @@ export const stockBatches = pgTable('stock_batches', {
   batchNumber: text('batch_number').notNull(),
   expiry: date('expiry').notNull(),
   status: text('status').$type<'Available' | 'Quarantined' | 'Recalled' | 'Damaged' | 'Suspended'>().notNull(),
-  unitCostTzs: bigint('unit_cost_tzs', { mode: 'number' }).notNull(),
+  // 0023: optional; cost comes with goods receipts in Phase 3 (the receipt line's total, whole TZS)
+  unitCostTzs: bigint('unit_cost_tzs', { mode: 'number' }),
+})
+
+// 0023: one posting per business document, claimed by its idempotency key; written only by post_stock and
+// reverse_stock_posting, never changed or deleted (spec §7.1, AC-14, AC-18)
+export const stockPostings = pgTable('stock_postings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  documentType: text('document_type')
+    .$type<'opening_stock' | 'purchase_receipt' | 'adjustment' | 'quarantine' | 'release' | 'sale' | 'reversal'>()
+    .notNull(),
+  documentId: text('document_id').notNull(),
+  reason: text('reason'),
+  actorUserId: uuid('actor_user_id').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+  allowNegative: boolean('allow_negative').notNull(),
+  reversesPostingId: uuid('reverses_posting_id'),
+  requestHash: text('request_hash').notNull(),
 })
 
 export const inventoryMovements = pgTable('inventory_movements', {
@@ -218,6 +238,9 @@ export const inventoryMovements = pgTable('inventory_movements', {
   reversesMovementId: uuid('reverses_movement_id'),
   occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
   postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0023: the posting it belongs to and its line number (null only on rows from before 0023)
+  postingId: uuid('posting_id'),
+  lineNo: integer('line_no'),
 })
 
 export const stockBalances = pgTable(
