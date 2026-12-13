@@ -174,6 +174,10 @@ export type EligibilityView = Eligibility & {
   at: string
   /** The premises stocks the product (Step 2.3). */
   inAssortment: boolean
+  /** The rule version number under which the pharmacist in charge authorized it in this range, or null (AC-31). */
+  rangeAuthorizedVersion: number | null
+  /** That authorization is under the rule version in force now, so it counts for a sale today (AC-31). */
+  rangeAuthorized: boolean
   /** Today's price of each pack in use at this premises; a pack without one is not sold (Step 2.3). */
   prices: Awaited<ReturnType<typeof packPricesNow>>
 }
@@ -195,18 +199,31 @@ export async function eligibilityNow(deps: CatalogueDeps, c: Caller, productId: 
     const product = await loadProduct(t, productId)
     const rows = await versionsOf(t, productId)
     const at = new Date()
-    const inAssortment = await stocks(t, premisesId, productId)
+    const { inAssortment, rangeAuthorizedVersion } = await stocks(t, premisesId, productId)
+    const ruleVersions = rows.map(asRule)
     const result = productEligibility({
       productId,
       productLifecycle: product.lifecycle,
       premises: { category },
       inAssortment,
-      ruleVersions: rows.map(asRule),
+      rangeAuthorizedVersion,
+      ruleVersions,
       online: true,
       at,
     })
     const used = 'ruleVersion' in result ? (rows.find((r) => r.version === result.ruleVersion)?.id ?? null) : null
-    return { ...result, ruleVersionId: used, productLifecycle: product.lifecycle, premisesCategory: category, at: at.toISOString(), inAssortment, prices: await packPricesNow(t, premisesId, productId) }
+    const rangeAuthorized = rangeAuthorizedVersion !== null && rangeAuthorizedVersion === ruleVersionInForce(ruleVersions, productId, at)?.version
+    return {
+      ...result,
+      ruleVersionId: used,
+      productLifecycle: product.lifecycle,
+      premisesCategory: category,
+      at: at.toISOString(),
+      inAssortment,
+      rangeAuthorizedVersion,
+      rangeAuthorized,
+      prices: await packPricesNow(t, premisesId, productId),
+    }
   })
 }
 

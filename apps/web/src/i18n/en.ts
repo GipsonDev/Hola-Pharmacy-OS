@@ -520,6 +520,21 @@ export const en = {
       range_rule_suspended: 'Its sale rule is suspended: it cannot be sold anywhere.',
       range_not_permitted_here: 'Its sale rule does not allow this premises type: it cannot be sold here.',
     },
+    awaiting: 'Awaiting pharmacist authorization',
+    authorizedBy: 'Authorized by {{who}} · {{when}} · rule version {{version}}',
+    previouslyAuthorizedBy: 'Previously authorized by {{who}} · {{when}} · under rule version {{version}}, which no longer applies',
+    authorize: 'Authorize',
+    decline: 'Decline',
+    withdraw: 'Withdraw authorization',
+    requires: {
+      prescription: 'a prescription medicine',
+      controlled: 'a controlled medicine',
+    },
+    authorizeNote:
+      'I hold the Superintendent / PIC role at {{premises}} and a valid Pharmacist credential recorded there. I have checked that {{product}}, {{requires}} under rule version {{version}}, may be stocked and sold at this premises under that rule version and this premises\' licence. My credential and this statement are recorded with the authorization.',
+    withdrawNote:
+      'Withdraw the authorization of {{product}} at {{premises}}? It stays in the range but cannot be sold here until the pharmacist in charge authorizes it again. The reason is recorded.',
+    declineNote: 'Decline {{product}}? It leaves the range at {{premises}}. If the Owner or General Manager puts it back, it waits for authorization again.',
   },
   audit: {
     eventsTitle: 'Events',
@@ -634,6 +649,9 @@ export const en = {
     catalogue_tax_code_set: 'Tax code set',
     catalogue_assortment_added: 'Product added to a premises range',
     catalogue_assortment_updated: 'Premises range entry changed',
+    catalogue_assortment_authorized: 'Prescription or controlled medicine authorized in a premises range',
+    catalogue_assortment_declined: 'Prescription or controlled medicine declined for a premises range',
+    catalogue_assortment_authorization_withdrawn: 'Pharmacist authorization withdrawn in a premises range',
     catalogue_price_set: 'Price set',
     catalogue_price_cancelled: 'Scheduled price cancelled',
     document_uploaded: 'Document uploaded',

@@ -75,6 +75,9 @@ const newPrice = z
     reason: z.string().trim().max(200).nullable().optional(),
   })
   .strict()
+// The pharmacist confirms the attestation (pricing.RANGE_ATTESTATION) with every authorization (compliance review of PR C).
+const rangeAuthorization = z.object({ revision: z.number().int().positive(), attested: z.literal(true) }).strict()
+const rangeWithReason = z.object({ revision: z.number().int().positive(), reason: z.string().trim().min(3).max(200) }).strict()
 const taxChange = z.object({ taxCode: z.enum(TAX_CODES), confirmed: z.boolean(), revision: z.number().int().positive() }).strict()
 
 const listQuery = z.object({ q: z.string().max(60).optional(), lifecycle: z.enum(PRODUCT_LIFECYCLES).optional() }).strict()
@@ -140,5 +143,10 @@ export function catalogueRoutes(deps: catalogue.CatalogueDeps): FastifyPluginAsy
     app.get('/premises/:premisesId/assortment', handle(null, (c, _b, p) => pricing.listAssortment(deps, c, p.premisesId)))
     app.post('/premises/:premisesId/assortment', handle(newAssortment, (c, b, p) => pricing.addToAssortment(deps, c, p.premisesId, b), { status: 201 }))
     app.patch('/premises/:premisesId/assortment/:productId', handle(assortmentChange, (c, b, p) => pricing.updateAssortment(deps, c, p.premisesId, p.productId, b)))
+    // A prescription or controlled medicine in a range: the pharmacist in charge there authorizes, withdraws an
+    // authorization, or declines one awaiting it (Step 2.3 PR C, V2.1 §17, AC-31).
+    app.post('/premises/:premisesId/assortment/:productId/authorize', handle(rangeAuthorization, (c, b, p) => pricing.authorizeInRange(deps, c, p.premisesId, p.productId, b)))
+    app.post('/premises/:premisesId/assortment/:productId/withdraw', handle(rangeWithReason, (c, b, p) => pricing.withdrawInRange(deps, c, p.premisesId, p.productId, b)))
+    app.post('/premises/:premisesId/assortment/:productId/decline', handle(rangeWithReason, (c, b, p) => pricing.declineInRange(deps, c, p.premisesId, p.productId, b)))
   }
 }

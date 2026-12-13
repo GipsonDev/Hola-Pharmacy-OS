@@ -78,8 +78,20 @@ beforeAll(async () => {
   const doc = randomUUID()
   await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
     values (${doc}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'0'.repeat(64)}, ${ids.org_a! + '/' + doc}, ${ids.user_pharm_a!})`
-  await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
-    values (${ids.org_a!}, ${ids.user_pharm_a!}, ${ids.retail_a!}, 'Pharmacist', 'DEMO-PH-R', 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc}, ${ids.user_owner_a!})`
+  const [cred] = await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
+    values (${ids.org_a!}, ${ids.user_pharm_a!}, ${ids.retail_a!}, 'Pharmacist', 'DEMO-PH-R', 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc}, ${ids.user_owner_a!})
+    returning id`
+  ids.cred_retail_a = cred!.id as string
+  // pharm_a is also in charge at the ADDO, with a credential recorded there, so they can authorize these test
+  // products in both ranges (Step 2.3 PR C: the credential must be recorded at that premises).
+  await owner`insert into role_assignments (organization_id, user_id, role, premises_id) values (${ids.org_a!}, ${ids.user_pharm_a!}, 'Superintendent / PIC', ${ids.addo_a!})`
+  const doc2 = randomUUID()
+  await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
+    values (${doc2}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'1'.repeat(64)}, ${ids.org_a! + '/' + doc2}, ${ids.user_pharm_a!})`
+  const [cred2] = await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
+    values (${ids.org_a!}, ${ids.user_pharm_a!}, ${ids.addo_a!}, 'Pharmacist', 'DEMO-PH-A', 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc2}, ${ids.user_owner_a!})
+    returning id`
+  ids.cred_addo_a = cred2!.id as string
 })
 
 afterAll(async () => {
@@ -104,11 +116,25 @@ async function activeProduct(): Promise<string> {
     const { revision } = (await call('GET', `${P}/${id}`, { jar: jars.owner_a! })).json() as { revision: number }
     expect((await call('POST', `${P}/${id}/lifecycle`, { jar: jars[who]!, body: { to, revision } })).statusCode).toBe(200)
   }
-  // Both premises stock it (Step 2.3: a product not in a premises' assortment is never sold there).
+  // Both premises stock it (Step 2.3: a product not in a premises' assortment is never sold there). approved()
+  // has the pharmacist in charge authorize it under each restricted version (Step 2.3 PR C, AC-31), so these tests
+  // see what the rule version decides.
   for (const premises of [ids.retail_a!, ids.addo_a!]) {
-    await owner`insert into premises_assortments (organization_id, premises_id, product_id, created_by) values (${ids.org_a!}, ${premises}, ${id}, ${ids.user_owner_a!})`
+    await owner`insert into premises_assortments (organization_id, premises_id, product_id, created_by)
+      values (${ids.org_a!}, ${premises}, ${id}, ${ids.user_pharm_a!})`
   }
   return id
+}
+
+/** The pharmacist in charge authorizes the product in both ranges under rule version `versionId` (AC-31). */
+async function authorizeInRanges(productId: string, versionId: string) {
+  for (const [premises, credential] of [
+    [ids.retail_a!, ids.cred_retail_a!],
+    [ids.addo_a!, ids.cred_addo_a!],
+  ] as const) {
+    await owner`update premises_assortments set authorized_by = ${ids.user_pharm_a!}, authorization_credential_id = ${credential},
+      authorized_rule_version_id = ${versionId}, updated_by = ${ids.user_pharm_a!} where premises_id = ${premises} and product_id = ${productId}`
+  }
 }
 const content = (over: object = {}) => ({
   permittedCategories: ['Retail Pharmacy'],
@@ -134,6 +160,8 @@ async function approved(productId: string, over: object = {}) {
   const v = await draft(productId, 'owner_a', over)
   expect((await move('owner_a', productId, v.id, 'Pending review')).statusCode).toBe(200)
   expect((await move('pharm_a', productId, v.id, 'Approved')).statusCode).toBe(200)
+  const o = over as { prescriptionRequired?: boolean; controlled?: boolean }
+  if (o.prescriptionRequired || o.controlled) await authorizeInRanges(productId, v.id)
   return v
 }
 const eligibility = async (productId: string, premises: string, who = 'owner_a') =>

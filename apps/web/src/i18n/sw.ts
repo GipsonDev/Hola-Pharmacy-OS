@@ -526,6 +526,21 @@ export const sw: Messages = {
       range_rule_suspended: 'Kanuni yake ya uuzaji imesimamishwa: haiwezi kuuzwa popote.',
       range_not_permitted_here: 'Kanuni yake ya uuzaji hairuhusu aina hii ya tawi: haiwezi kuuzwa hapa.',
     },
+    awaiting: 'Inasubiri idhini ya mfamasia',
+    authorizedBy: 'Imeidhinishwa na {{who}} · {{when}} · toleo la kanuni {{version}}',
+    previouslyAuthorizedBy: 'Iliidhinishwa awali na {{who}} · {{when}} · chini ya toleo la kanuni {{version}}, ambalo halitumiki tena',
+    authorize: 'Idhinisha',
+    decline: 'Kataa',
+    withdraw: 'Ondoa idhini',
+    requires: {
+      prescription: 'dawa ya agizo la daktari',
+      controlled: 'dawa inayodhibitiwa',
+    },
+    authorizeNote:
+      'Nina jukumu la Msimamizi / mfamasia mhusika (PIC) katika {{premises}} na cheti halali cha Mfamasia kilichorekodiwa hapo. Nimehakikisha kwamba {{product}}, {{requires}} chini ya toleo la kanuni {{version}}, inaweza kuwekwa na kuuzwa katika tawi hili kwa mujibu wa toleo hilo la kanuni na leseni ya tawi hili. Cheti changu na tamko hili vinarekodiwa pamoja na idhini.',
+    withdrawNote:
+      'Ondoa idhini ya {{product}} katika {{premises}}? Itabaki kwenye orodha lakini haitauzwa hapa hadi mfamasia mhusika aidhinishe tena. Sababu inarekodiwa.',
+    declineNote: 'Kataa {{product}}? Itaondolewa kwenye orodha ya {{premises}}. Mmiliki au Meneja Mkuu akiirudisha, itasubiri idhini tena.',
   },
   audit: {
     eventsTitle: 'Matukio',
@@ -640,6 +655,9 @@ export const sw: Messages = {
     catalogue_tax_code_set: 'Msimbo wa kodi umewekwa',
     catalogue_assortment_added: 'Bidhaa imeongezwa kwenye orodha ya tawi',
     catalogue_assortment_updated: 'Bidhaa ya tawi imebadilishwa',
+    catalogue_assortment_authorized: 'Dawa ya agizo la daktari au inayodhibitiwa imeidhinishwa kwenye orodha ya tawi',
+    catalogue_assortment_declined: 'Dawa ya agizo la daktari au inayodhibitiwa imekataliwa kwenye orodha ya tawi',
+    catalogue_assortment_authorization_withdrawn: 'Idhini ya mfamasia imeondolewa kwenye orodha ya tawi',
     catalogue_price_set: 'Bei imewekwa',
     catalogue_price_cancelled: 'Bei iliyopangwa imefutwa',
     document_uploaded: 'Hati imepakiwa',

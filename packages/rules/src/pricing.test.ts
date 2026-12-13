@@ -7,6 +7,9 @@ import {
   canCancelPrice,
   canManageAssortment,
   canManagePrices,
+  canAuthorizeRangeMedicine,
+  needsPharmacistAuthorization,
+  rangeAuthorizationTarget,
   canSetTaxCode,
   defaultTaxCode,
   organizationPrice,
@@ -168,7 +171,7 @@ describe('who manages assortment, prices and tax codes (decided 8 Dec 2026)', ()
   })
 })
 
-describe('a product not in a premises\' assortment cannot be sold there (Step 2.3, spec §6.2)', () => {
+describe('AC-05: a product not in a premises\' assortment cannot be sold there (Step 2.3, spec §6.2)', () => {
   const rule: RuleVersion = {
     productId: 'amox',
     version: 1,
@@ -180,11 +183,11 @@ describe('a product not in a premises\' assortment cannot be sold there (Step 2.
   }
   const base = { productId: 'amox', productLifecycle: 'Active' as const, premises: { category: 'Retail Pharmacy' as const }, ruleVersions: [rule], online: true, at: new Date('2026-12-08T09:00:00Z') }
   it('is refused when the premises does not stock it, even with an approved rule version', () => {
-    expect(productEligibility({ ...base, inAssortment: false }).status).toBe('notInAssortment')
-    expect(productEligibility({ ...base, inAssortment: true }).status).toBe('eligible')
+    expect(productEligibility({ ...base, inAssortment: false, rangeAuthorizedVersion: null }).status).toBe('notInAssortment')
+    expect(productEligibility({ ...base, inAssortment: true, rangeAuthorizedVersion: null }).status).toBe('eligible')
   })
   it('an inactive product is reported as such first', () => {
-    expect(productEligibility({ ...base, productLifecycle: 'Suspended', inAssortment: false }).status).toBe('notActive')
+    expect(productEligibility({ ...base, productLifecycle: 'Suspended', inAssortment: false, rangeAuthorizedVersion: null }).status).toBe('notActive')
   })
 })
 
@@ -208,5 +211,106 @@ describe('price list display (Step 2.3 PR B)', () => {
     const tab = entry({ packId: TAB, priceTzs: 100, effectiveFrom: '2026-10-01' })
     const all = [old, current, future, cancelled, local, back, tab]
     expect(all.map((e) => priceEntryState(all, e, TODAY))).toEqual(['replaced', 'current', 'scheduled', 'cancelled', 'replaced', 'current', 'current'])
+  })
+})
+
+describe('AC-31: prescription and controlled medicines in a range need a pharmacist\'s authorization (V2.1 §17, provisional)', () => {
+  const AT = new Date('2026-12-08T09:00:00Z')
+  const v = (over: Partial<RuleVersion> = {}): RuleVersion => ({
+    productId: 'amox',
+    version: 1,
+    status: 'Approved',
+    permittedCategories: ['Retail Pharmacy'],
+    prescriptionRequired: true,
+    controlled: false,
+    effectiveFrom: '2026-12-01',
+    effectiveTo: null,
+    ...over,
+  })
+  const sale = (versions: RuleVersion[], rangeAuthorizedVersion: number | null, online = true) =>
+    productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category: 'Retail Pharmacy' }, inAssortment: true, rangeAuthorizedVersion, ruleVersions: versions, online, at: AT })
+
+  it('a prescription or controlled medicine needs it; an over-the-counter one does not', () => {
+    expect(needsPharmacistAuthorization([v()], 'amox', AT)).toBe(true)
+    expect(needsPharmacistAuthorization([v({ prescriptionRequired: false, controlled: true })], 'amox', AT)).toBe(true)
+    expect(needsPharmacistAuthorization([v({ prescriptionRequired: false })], 'amox', AT)).toBe(false)
+    expect(needsPharmacistAuthorization([], 'amox', AT)).toBe(false)
+  })
+
+  it('an approved version that starts later counts, so a pharmacist can authorize before it applies; drafts and ended versions do not', () => {
+    const otcNow = v({ prescriptionRequired: false })
+    expect(needsPharmacistAuthorization([otcNow, v({ version: 2, effectiveFrom: '2027-01-01' })], 'amox', AT)).toBe(true)
+    expect(needsPharmacistAuthorization([otcNow, v({ version: 2, status: 'Draft' })], 'amox', AT)).toBe(false)
+    expect(needsPharmacistAuthorization([otcNow, v({ version: 2, status: 'Pending review' })], 'amox', AT)).toBe(false)
+    expect(needsPharmacistAuthorization([v({ effectiveFrom: '2026-11-01', effectiveTo: '2026-12-01' }), v({ version: 2, prescriptionRequired: false })], 'amox', AT)).toBe(false)
+  })
+
+  it('AC-05, AC-06, AC-31: the sale is refused until a pharmacist authorizes it in the range, whatever the cashier or the connection', () => {
+    expect(sale([v()], null).status).toBe('notAuthorizedInRange')
+    expect(sale([v()], null, false).status).toBe('notAuthorizedInRange')
+    expect(sale([v({ prescriptionRequired: false, controlled: true })], null).status).toBe('notAuthorizedInRange')
+    expect(sale([v()], 1).status).toBe('prescriptionRequired')
+    expect(sale([v({ prescriptionRequired: false })], null).status).toBe('eligible')
+  })
+
+  it('AC-05, AC-31 (provisional): a new rule version in force needs a new authorization, whatever the old one allowed', () => {
+    // Authorized while prescription-only (v1); v2 makes it controlled from 5 Dec.
+    const versions = [v({ effectiveTo: '2026-12-04' }), v({ version: 2, effectiveFrom: '2026-12-05', controlled: true })]
+    expect(sale(versions, 1).status).toBe('notAuthorizedInRange')
+    expect(sale(versions, 2).status).toBe('controlledRequiresPharmacist')
+    // A pharmacist who authorized early under a later version: it counts once that version is in force, not before.
+    // effectiveTo is the first day a version no longer covers.
+    const early = [v({ prescriptionRequired: false, effectiveTo: '2026-12-09' }), v({ version: 2, effectiveFrom: '2026-12-09' })]
+    expect(sale(early, 2).status).toBe('eligible')
+    expect(productEligibility({ productId: 'amox', productLifecycle: 'Active', premises: { category: 'Retail Pharmacy' }, inAssortment: true, rangeAuthorizedVersion: 2, ruleVersions: early, online: true, at: new Date('2026-12-09T09:00:00Z') }).status).toBe('prescriptionRequired')
+  })
+
+  it('AC-31: the version an authorization names is the restricted one in force, else the next approved restricted one', () => {
+    expect(rangeAuthorizationTarget([v()], 'amox', AT)?.version).toBe(1)
+    const otcNow = v({ prescriptionRequired: false, effectiveTo: '2026-12-31' })
+    expect(rangeAuthorizationTarget([otcNow, v({ version: 2, effectiveFrom: '2027-01-01' }), v({ version: 3, effectiveFrom: '2027-02-01' })], 'amox', AT)?.version).toBe(2)
+    expect(rangeAuthorizationTarget([otcNow], 'amox', AT)).toBeNull()
+    expect(rangeAuthorizationTarget([v({ status: 'Suspended' })], 'amox', AT)).toBeNull()
+  })
+
+  it('AC-31: only a Superintendent / PIC at that premises with a valid Pharmacist credential authorizes; the Owner or a General Manager never does', () => {
+    const today = '2026-12-08'
+    const cred = (userId: string, premisesId = 'premises-1') => ({ userId, premisesId, designation: 'Pharmacist' as const, status: 'Verified' as const, expiry: '2027-12-31' })
+    const pic: StaffAccess = { userId: 'ph1', assignments: [{ role: 'Superintendent / PIC', premisesId: 'premises-1' }] }
+    const ownerPharmacist: StaffAccess = { userId: 'o1', assignments: [{ role: 'Owner', premisesId: null }] }
+    const gmPharmacist: StaffAccess = { userId: 'gm1', assignments: [{ role: 'General Manager', premisesId: 'premises-1' }] }
+    expect(canAuthorizeRangeMedicine(pic, [cred('ph1')], 'premises-1', today)).toBe(true)
+    expect(canAuthorizeRangeMedicine(pic, [], 'premises-1', today)).toBe(false)
+    expect(canAuthorizeRangeMedicine(pic, [{ ...cred('ph1'), expiry: today }], 'premises-1', today)).toBe(false)
+    expect(canAuthorizeRangeMedicine(pic, [{ ...cred('ph1'), status: 'Suspended' as const }], 'premises-1', today)).toBe(false)
+    expect(canAuthorizeRangeMedicine(pic, [cred('someone-else')], 'premises-1', today)).toBe(false)
+    expect(canAuthorizeRangeMedicine(ownerPharmacist, [cred('o1')], 'premises-1', today)).toBe(false)
+    expect(canAuthorizeRangeMedicine(gmPharmacist, [cred('gm1')], 'premises-1', today)).toBe(false)
+  })
+
+  it('AC-31 (provisional): the role and the credential must both be at that premises, as for restricted dispensing', () => {
+    const today = '2026-12-08'
+    const cred = { userId: 'ph2', premisesId: 'premises-2', designation: 'Pharmacist' as const, status: 'Verified' as const, expiry: '2027-12-31' }
+    // A pharmacist in charge at premises 2 who is the General Manager at premises 1.
+    const mixed: StaffAccess = {
+      userId: 'ph2',
+      assignments: [
+        { role: 'Superintendent / PIC', premisesId: 'premises-2' },
+        { role: 'General Manager', premisesId: 'premises-1' },
+      ],
+    }
+    expect(canAuthorizeRangeMedicine(mixed, [cred], 'premises-2', today)).toBe(true)
+    expect(canAuthorizeRangeMedicine(mixed, [cred], 'premises-1', today)).toBe(false)
+    const both: StaffAccess = { userId: 'ph2', assignments: [...mixed.assignments, { role: 'Superintendent / PIC', premisesId: 'premises-1' }] }
+    // In charge at premises 1 too, but the credential is recorded only at premises 2.
+    expect(canAuthorizeRangeMedicine(both, [cred], 'premises-1', today)).toBe(false)
+    expect(canAuthorizeRangeMedicine(both, [cred, { ...cred, premisesId: 'premises-1' }], 'premises-1', today)).toBe(true)
+  })
+
+  it('pinned until the superintendent pharmacist answers (backlog): an ADDO\'s PIC with an ADDO Dispenser credential cannot authorize', () => {
+    const today = '2026-12-08'
+    const addoPic: StaffAccess = { userId: 'ad1', assignments: [{ role: 'Superintendent / PIC', premisesId: 'addo-1' }] }
+    const dispenser = { userId: 'ad1', premisesId: 'addo-1', designation: 'ADDO Dispenser' as const, status: 'Verified' as const, expiry: '2027-12-31' }
+    expect(canAuthorizeRangeMedicine(addoPic, [dispenser], 'addo-1', today)).toBe(false)
   })
 })

@@ -19,7 +19,7 @@ Source: *Hola Pharmacy OS Technical Architecture & Product Specification V2.0* (
 | [12-security-privacy](12-security-privacy.md) | 14 | Security baseline, PDPA, audit, backup |
 | [13-reporting](13-reporting.md) | 15 | Dashboards and reports |
 | [14-roadmap-original](14-roadmap-original.md) | 16 | V2.0 phases (superseded by docs/backlog.md) |
-| [15-acceptance-criteria](15-acceptance-criteria.md) | 17 | AC-01 … AC-30, performance and UAT |
+| [15-acceptance-criteria](15-acceptance-criteria.md) | 17 | AC-01 … AC-30, performance and UAT (AC-31 added in 20-v2.1-additions §17) |
 | [16-deployment-governance](16-deployment-governance.md) | 18–19 | Pilot, go-live checklist, risks, sign-offs |
 | [17-references](17-references.md) | 20 | Regulatory and technical sources |
 | [20-v2.1-additions](20-v2.1-additions.md) | — | Everything agreed after V2.0 |

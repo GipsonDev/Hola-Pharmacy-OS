@@ -1,5 +1,7 @@
 import type { PremisesCategory, ProductCategory, RuleVersion, TaxCode } from '@hola/domain'
+import { credentialIsValid, type CredentialFacts } from './credentials.ts'
 import { ruleVersionInForce } from './eligibility.ts'
+import { businessDay } from './sync-actor.ts'
 import type { StaffAccess } from './identity.ts'
 import { canEditPremises } from './organization.ts'
 
@@ -101,6 +103,45 @@ export function rangeWarning(versions: ReadonlyArray<RuleVersion>, productId: st
   if (rule.status === 'Suspended') return 'range_rule_suspended'
   if (!rule.permittedCategories.includes(category)) return 'range_not_permitted_here'
   return null
+}
+
+const restricted = (v: RuleVersion) => v.prescriptionRequired || v.controlled === true
+
+/**
+ * The rule version a pharmacist's authorization in a range must name now (V2.1 §17, AC-31; provisional, 13 Dec
+ * 2026): the approved version in force when it requires a prescription or is controlled; otherwise the next
+ * approved restricted one starting later, so a pharmacist can authorize before it applies. Null when none needs it.
+ * The sale check (productEligibility) accepts an authorization only under the version in force on the day.
+ */
+export function rangeAuthorizationTarget(versions: ReadonlyArray<RuleVersion>, productId: string, at: Date): RuleVersion | null {
+  const now = ruleVersionInForce(versions, productId, at)
+  if (now?.status === 'Approved' && restricted(now)) return now
+  const day = businessDay(at)
+  const later = versions
+    .filter((v) => v.productId === productId && v.status === 'Approved' && v.effectiveFrom > day && restricted(v))
+    .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || a.version - b.version)
+  return later[0] ?? null
+}
+
+/** Whether a product in a range needs a pharmacist's authorization there (rangeAuthorizationTarget). */
+export function needsPharmacistAuthorization(versions: ReadonlyArray<RuleVersion>, productId: string, at: Date): boolean {
+  return rangeAuthorizationTarget(versions, productId, at) !== null
+}
+
+/**
+ * Who authorizes, or withdraws an authorization of, a prescription or controlled medicine in a premises' range
+ * (decided 8 Dec 2026, provisional; V2.1 §17, AC-31): a Superintendent / PIC **at that premises** holding their
+ * own valid, verified Pharmacist credential **recorded at that premises**, as for restricted dispensing. An Owner
+ * or General Manager never does by that role, nor a pharmacist in charge at another premises (non-negotiable 6).
+ * An ADDO Dispenser credential does not count (pending the pharmacist's answer). Mirrored by migration 0022.
+ */
+export function canAuthorizeRangeMedicine(staff: StaffAccess, credentials: ReadonlyArray<CredentialFacts>, premisesId: string, today: string): boolean {
+  // The assignment itself, not rolesAtPremises: that pairs every role with every assigned premises, so a PIC at
+  // one premises who is General Manager at another would count as PIC at both.
+  return (
+    staff.assignments.some((a) => a.role === 'Superintendent / PIC' && a.premisesId === premisesId) &&
+    credentials.some((c) => c.userId === staff.userId && c.premisesId === premisesId && c.designation === 'Pharmacist' && credentialIsValid(c, today))
+  )
 }
 
 export type AssortmentLevels = { minQty: number | null; reorderPoint: number | null; maxQty: number | null }
