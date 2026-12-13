@@ -100,6 +100,17 @@ export async function credentialsAtPremises(t: TransactionSql, premisesId: strin
   }))
 }
 
+/**
+ * The id of the user's own valid Pharmacist credential recorded at `premisesId` (verified, not expired on
+ * `today`), the one expiring last, or null. Recorded with a pharmacist's authorization (e.g. a prescription
+ * medicine in a range: the credential must be at that premises, as for restricted dispensing).
+ */
+export async function validPharmacistCredentialId(t: TransactionSql, userId: string, today: string, premisesId: string): Promise<string | null> {
+  const [r] = await t`select id from professional_credentials where user_id = ${userId} and premises_id = ${premisesId}
+    and designation = 'Pharmacist' and status = 'Verified' and expiry > ${today}::date order by expiry desc, id limit 1`
+  return (r?.id as string | undefined) ?? null
+}
+
 /** A user's credentials, as rule facts (e.g. whether they verify). */
 export function credentialFactsOf(t: TransactionSql, userId: string): Promise<CredentialFacts[]> {
   return factsOf(t, userId)

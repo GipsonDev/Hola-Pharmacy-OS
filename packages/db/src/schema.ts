@@ -154,6 +154,25 @@ export const premisesAssortments = pgTable('premises_assortments', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedBy: uuid('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0022: pharmacist authorization of a prescription or controlled medicine in this range, bound to a rule version
+  authorizedBy: uuid('authorized_by'),
+  authorizedAt: timestamp('authorized_at', { withTimezone: true }),
+  authorizationCredentialId: uuid('authorization_credential_id'),
+  authorizedRuleVersionId: uuid('authorized_rule_version_id'),
+})
+
+// 0022: append-only history of range authorizations and withdrawals; written only by a trigger
+export const premisesAssortmentAuthorizations = pgTable('premises_assortment_authorizations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  assortmentId: uuid('assortment_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  kind: text('kind').notNull(),
+  byUserId: uuid('by_user_id').notNull(),
+  credentialId: uuid('credential_id'),
+  ruleVersionId: uuid('rule_version_id'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
 })
 
 // 0021: price per pack in whole TZS, organization-wide (premises_id null) or per premises; never changed (V2.1 §3)

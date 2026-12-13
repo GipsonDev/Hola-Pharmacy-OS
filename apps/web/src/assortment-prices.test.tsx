@@ -93,6 +93,14 @@ const row = (over: Partial<AssortmentRow> = {}): AssortmentRow => ({
   createdAt: '2026-12-01T08:00:00.000Z',
   updatedBy: null,
   updatedAt: '2026-12-01T08:00:00.000Z',
+  authorizedBy: null,
+  authorizedAt: null,
+  authorizationCredentialId: null,
+  authorizedRuleVersionId: null,
+  authorizedRuleVersion: null,
+  needsAuthorization: false,
+  authorizationTarget: null,
+  awaitingAuthorization: false,
   product: {
     productNumber: 1,
     genericName: 'Paracetamol',
@@ -144,7 +152,7 @@ function rangePage(list: Omit<AssortmentList, 'premises' | 'today'>) {
 }
 
 const region = (name: string) => screen.findByRole('region', { name })
-const manage = { manage: true, prices: true, organizationPrices: false }
+const manage = { manage: true, prices: true, organizationPrices: false, authorize: false }
 
 describe('tax code on the product page (Step 2.3 PR B, ADR 0008)', () => {
   it('shows a provisional code; the Owner changes and confirms it, naming the revision seen', async () => {
@@ -310,7 +318,7 @@ describe('a premises range and its prices (Step 2.3 PR B)', () => {
 
   it('staff who may not manage the range read it, and it reads in Kiswahili', async () => {
     signedInAs(me({ user: { id: 'ph1', name: 'Faraja Mushi', username: 'hola.pic01' }, roles: ['Superintendent / PIC'], assignments: [{ role: 'Superintendent / PIC', premisesId: P1.id }], mfa: { required: true, enabled: true } }))
-    rangePage({ rows: [row({ active: false })], prices: [], allowed: { manage: false, prices: false, organizationPrices: false } })
+    rangePage({ rows: [row({ active: false })], prices: [], allowed: { manage: false, prices: false, organizationPrices: false, authorize: false } })
     await open(`/premises/${P1.id}`)
     const range = await region('Range and prices')
     expect(await within(range).findByText('Not in range')).toBeTruthy()
@@ -318,5 +326,118 @@ describe('a premises range and its prices (Step 2.3 PR B)', () => {
     await act(() => setLanguage('sw'))
     const sw = await region('Bidhaa na bei za tawi')
     expect(within(sw).getByText('Haiko kwenye orodha')).toBeTruthy()
+  })
+})
+
+describe('AC-31: prescription and controlled medicines wait for the pharmacist in charge (Step 2.3 PR C, provisional)', () => {
+  const pic = () =>
+    me({ user: { id: 'ph1', name: 'Faraja Mushi', username: 'hola.pic01' }, roles: ['Superintendent / PIC'], assignments: [{ role: 'Superintendent / PIC', premisesId: P1.id }], mfa: { required: true, enabled: true } })
+  const readOnly = { manage: false, prices: false, organizationPrices: false }
+  const target = { id: 'rv2', version: 2, prescriptionRequired: true, controlled: false }
+  const waiting = () => row({ needsAuthorization: true, authorizationTarget: target, awaitingAuthorization: true })
+  const authorized = (more: Partial<ReturnType<typeof row>> = {}) =>
+    row({
+      needsAuthorization: true,
+      authorizationTarget: target,
+      authorizedBy: 'ph1',
+      authorizedAt: '2026-12-08T07:00:00.000Z',
+      authorizationCredentialId: 'cred1',
+      authorizedRuleVersionId: 'rv2',
+      authorizedRuleVersion: 2,
+      ...more,
+    })
+
+  it('one awaiting authorization says so and is never shown as sellable; a General Manager cannot authorize', async () => {
+    signedInAs(gm())
+    rangePage({ rows: [waiting()], prices: [], allowed: manage })
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    expect(await within(range).findByText('Awaiting pharmacist authorization')).toBeTruthy()
+    expect(within(range).getByText('In range').className).not.toMatch(/bg-accent/)
+    expect(within(range).queryByRole('button', { name: 'Authorize' })).toBeNull()
+    expect(within(range).queryByRole('button', { name: 'Decline' })).toBeNull()
+  })
+
+  it('the pharmacist in charge authorizes only after attesting, naming the rule version and the revision seen', async () => {
+    signedInAs(pic())
+    rangePage({ rows: [waiting()], prices: [], allowed: { ...readOnly, authorize: true } })
+    routes[`${RANGE}/${ID}/authorize`] = () => json(200, authorized({ revision: 4 }))
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    fireEvent.click(await within(range).findByRole('button', { name: 'Authorize' }))
+    expect(within(range).getByText(/I hold the Superintendent \/ PIC role at Malangali and a valid Pharmacist credential recorded there/)).toBeTruthy()
+    expect(within(range).getByText(/a prescription medicine under rule version 2/)).toBeTruthy()
+    const confirm = within(range).getAllByRole('button', { name: 'Authorize' }).at(-1)! as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    fireEvent.click(within(range).getByRole('checkbox'))
+    fireEvent.click(confirm)
+    await waitFor(() => expect(posted(`${RANGE}/${ID}/authorize`)).toHaveLength(1))
+    expect(posted(`${RANGE}/${ID}/authorize`)[0]!.body).toEqual({ revision: 3, attested: true })
+  })
+
+  it('one authorized under an earlier rule version waits again under the new one (AC-31)', async () => {
+    signedInAs(pic())
+    rangePage({
+      rows: [authorized({ authorizationTarget: { ...target, id: 'rv3', version: 3, controlled: true }, awaitingAuthorization: true })],
+      prices: [],
+      allowed: { ...readOnly, authorize: true },
+    })
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    expect(await within(range).findByText('Awaiting pharmacist authorization')).toBeTruthy()
+    expect(within(range).getByText(/^Previously authorized by you · .* · under rule version 2, which no longer applies$/i)).toBeTruthy()
+    expect(within(range).queryByRole('button', { name: 'Withdraw authorization' })).toBeNull()
+    fireEvent.click(within(range).getByRole('button', { name: 'Authorize' }))
+    expect(within(range).getByText(/a controlled medicine under rule version 3/)).toBeTruthy()
+  })
+
+  it('the pharmacist in charge withdraws an authorization with a reason; it stays in the range', async () => {
+    signedInAs(pic())
+    rangePage({ rows: [authorized()], prices: [], allowed: { ...readOnly, authorize: true } })
+    routes[`${RANGE}/${ID}/withdraw`] = () => json(200, row({ needsAuthorization: true, authorizationTarget: target, awaitingAuthorization: true, revision: 4 }))
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    fireEvent.click(await within(range).findByRole('button', { name: 'Withdraw authorization' }))
+    expect(within(range).getByText(/It stays in the range but cannot be sold here/)).toBeTruthy()
+    fireEvent.change(within(range).getByLabelText(/^Reason/), { target: { value: 'Licence condition changed' } })
+    fireEvent.click(within(range).getAllByRole('button', { name: 'Withdraw authorization' }).at(-1)!)
+    await waitFor(() => expect(posted(`${RANGE}/${ID}/withdraw`)).toHaveLength(1))
+    expect(posted(`${RANGE}/${ID}/withdraw`)[0]!.body).toEqual({ revision: 3, reason: 'Licence condition changed' })
+  })
+
+  it('a General Manager cannot withdraw an authorization', async () => {
+    signedInAs(gm())
+    rangePage({ rows: [authorized()], prices: [], allowed: manage })
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    expect(await within(range).findByText(/^Authorized by/)).toBeTruthy()
+    expect(within(range).queryByRole('button', { name: 'Withdraw authorization' })).toBeNull()
+  })
+
+  it('the pharmacist declines with a reason; the product leaves the range', async () => {
+    signedInAs(pic())
+    rangePage({ rows: [waiting()], prices: [], allowed: { ...readOnly, authorize: true } })
+    routes[`${RANGE}/${ID}/decline`] = () => json(200, row({ needsAuthorization: true, active: false, revision: 4 }))
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    fireEvent.click(await within(range).findByRole('button', { name: 'Decline' }))
+    expect(within(range).getByText(/It leaves the range at Malangali/)).toBeTruthy()
+    fireEvent.change(within(range).getByLabelText(/^Reason/), { target: { value: 'Not for this branch' } })
+    fireEvent.click(within(range).getAllByRole('button', { name: 'Decline' }).at(-1)!)
+    await waitFor(() => expect(posted(`${RANGE}/${ID}/decline`)).toHaveLength(1))
+    expect(posted(`${RANGE}/${ID}/decline`)[0]!.body).toEqual({ revision: 3, reason: 'Not for this branch' })
+  })
+
+  it('an authorized one shows who authorized it, when and under which rule version, in Kiswahili too', async () => {
+    signedInAs(pic())
+    rangePage({ rows: [authorized()], prices: [], allowed: { ...readOnly, authorize: true } })
+    await open(`/premises/${P1.id}`)
+    const range = await region('Range and prices')
+    expect(await within(range).findByText(/^Authorized by you · .* · rule version 2$/i)).toBeTruthy()
+    expect(within(range).queryByText('Awaiting pharmacist authorization')).toBeNull()
+    expect(within(range).queryByRole('button', { name: 'Authorize' })).toBeNull()
+    await act(() => setLanguage('sw'))
+    const sw = await region('Bidhaa na bei za tawi')
+    expect(within(sw).getByText(/^Imeidhinishwa na wewe · .* · toleo la kanuni 2$/i)).toBeTruthy()
   })
 })

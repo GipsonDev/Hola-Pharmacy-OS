@@ -11,6 +11,7 @@ export type Eligibility =
   | { status: 'eligible'; ruleVersion: number }
   | { status: 'notActive'; reason: string }
   | { status: 'notInAssortment'; reason: string }
+  | { status: 'notAuthorizedInRange'; ruleVersion: number; reason: string }
   | { status: 'prescriptionRequired'; ruleVersion: number; reason: string }
   | { status: 'notPermittedAtOutlet'; ruleVersion: number; reason: string }
   | { status: 'notClassified'; reason: string }
@@ -51,6 +52,11 @@ export function productEligibility(input: {
   premises: Pick<Premises, 'category'>
   /** The premises stocks the product: an active assortment row (spec §6.2, Step 2.3). */
   inAssortment: boolean
+  /**
+   * The rule version number under which the pharmacist in charge authorized the product in this premises' range,
+   * or null (V2.1 §17, AC-31). It counts only while that version is the one in force (provisional, 13 Dec 2026).
+   */
+  rangeAuthorizedVersion: number | null
   ruleVersions: ReadonlyArray<RuleVersion>
   online: boolean
   at: Date
@@ -70,6 +76,16 @@ export function productEligibility(input: {
   }
   if (!rule.permittedCategories.includes(input.premises.category)) {
     return { status: 'notPermittedAtOutlet', ruleVersion: rule.version, reason: `Not permitted at a ${input.premises.category}.` }
+  }
+  // A prescription or controlled medicine is sold at a premises only once the pharmacist in charge there has
+  // authorized it in that premises' range under the rule version now in force, whoever added it (V2.1 §17, AC-31).
+  // Checked here, at the sale, so a product reclassified after it was authorized waits for a new authorization.
+  if ((rule.prescriptionRequired || rule.controlled) && input.rangeAuthorizedVersion !== rule.version) {
+    return {
+      status: 'notAuthorizedInRange',
+      ruleVersion: rule.version,
+      reason: `A prescription or controlled medicine: the pharmacist in charge at this premises (Superintendent / PIC with a valid Pharmacist credential) must authorize it in this premises' range under rule version ${rule.version} first. Owner access is not an override.`,
+    }
   }
   // A controlled medicine always needs a pharmacist, whatever the prescription flag (spec §3.2, §7.3).
   if (rule.controlled) {

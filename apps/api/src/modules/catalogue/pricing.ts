@@ -9,12 +9,14 @@ import type { TransactionSql } from '@hola/db'
 import type { PremisesCategory, ProductCategory, ProductLifecycle, TaxCode } from '@hola/domain'
 import {
   assortmentProblems,
+  canAuthorizeRangeMedicine,
   canCancelPrice,
   canManageAssortment,
   canManagePrices,
   canSetTaxCode,
   canViewPremises,
   priceProblems,
+  rangeAuthorizationTarget,
   rangeWarning,
   resolvePrice,
   type AssortmentLevels,
@@ -23,6 +25,7 @@ import {
 } from '@hola/rules'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
+import { credentialFactsOf, validPharmacistCredentialId } from '../credentials/service.ts'
 import { getPremises, OrgError } from '../organization/service.ts'
 import { ruleVersionsOf } from './rule-versions.ts'
 import { audit as auditProduct, CatalogueError, detail, loadProduct, rightsOf, tenant, type CatalogueDeps, type ProductDetail } from './service.ts'
@@ -87,6 +90,22 @@ export type AssortmentRow = AssortmentLevels & {
   createdAt: string
   updatedBy: string | null
   updatedAt: string
+  /**
+   * The current authorization of a prescription or controlled medicine here by the pharmacist in charge (V2.1 §17,
+   * AC-31): who, when, on which of their credentials, under which rule version. Every past one is in
+   * premises_assortment_authorizations.
+   */
+  authorizedBy: string | null
+  authorizedAt: string | null
+  authorizationCredentialId: string | null
+  authorizedRuleVersionId: string | null
+  authorizedRuleVersion: number | null
+  /** Its rule version in force, or an approved later one, needs that authorization (rangeAuthorizationTarget). */
+  needsAuthorization: boolean
+  /** The rule version an authorization must name now, with what it requires; null when none is needed. */
+  authorizationTarget: { id: string; version: number; prescriptionRequired: boolean; controlled: boolean } | null
+  /** In the range and needing an authorization under `authorizationTarget` that it does not have. */
+  awaitingAuthorization: boolean
   product: {
     productNumber: number
     genericName: string
@@ -124,11 +143,13 @@ export type AssortmentList = {
   prices: PriceEntryView[]
   /** Today's business day (Africa/Dar_es_Salaam). */
   today: string
-  allowed: { manage: boolean; prices: boolean; organizationPrices: boolean }
+  allowed: { manage: boolean; prices: boolean; organizationPrices: boolean; authorize: boolean }
 }
 
 const ASSORTMENT_COLUMNS = (t: TransactionSql) => t`
-  a.id, a.premises_id, a.product_id, a.active, a.min_qty, a.reorder_point, a.max_qty, a.revision, a.created_by,
+  a.id, a.premises_id, a.product_id, a.active, a.min_qty, a.reorder_point, a.max_qty, a.revision, a.created_by, a.authorized_by,
+  to_char(a.authorized_at at time zone 'UTC', ${ISO}) as authorized_at, a.authorization_credential_id, a.authorized_rule_version_id,
+  (select rv.version from regulatory_rule_versions rv where rv.id = a.authorized_rule_version_id) as authorized_rule_version,
   to_char(a.created_at at time zone 'UTC', ${ISO}) as created_at, a.updated_by, to_char(a.updated_at at time zone 'UTC', ${ISO}) as updated_at,
   p.product_number, p.generic_name, p.brand_name, p.strength, p.dosage_form, p.category, p.lifecycle, p.demo, p.base_unit, p.tax_code,
   p.tax_code_confirmed_by is not null as tax_code_confirmed,
@@ -148,6 +169,14 @@ const assortmentRow = (r: Record<string, unknown>): AssortmentRow => ({
   createdAt: r.created_at as string,
   updatedBy: (r.updated_by as string | null) ?? null,
   updatedAt: r.updated_at as string,
+  authorizedBy: (r.authorized_by as string | null) ?? null,
+  authorizedAt: (r.authorized_at as string | null) ?? null,
+  authorizationCredentialId: (r.authorization_credential_id as string | null) ?? null,
+  authorizedRuleVersionId: (r.authorized_rule_version_id as string | null) ?? null,
+  authorizedRuleVersion: r.authorized_rule_version === null || r.authorized_rule_version === undefined ? null : Number(r.authorized_rule_version),
+  needsAuthorization: false,
+  authorizationTarget: null,
+  awaitingAuthorization: false,
   product: {
     productNumber: Number(r.product_number),
     genericName: r.generic_name as string,
@@ -165,11 +194,52 @@ const assortmentRow = (r: Record<string, unknown>): AssortmentRow => ({
   warning: null,
 })
 
-/** Adds each row's range warning for a premises of `category` (rule versions in force now). */
+/**
+ * Adds each row's range warning for a premises of `category`, and its authorization state: which rule version an
+ * authorization must name now, and whether the row is waiting for one (rangeAuthorizationTarget, AC-31).
+ */
 async function warned(t: TransactionSql, rows: AssortmentRow[], category: PremisesCategory): Promise<AssortmentRow[]> {
   const versions = await ruleVersionsOf(t, [...new Set(rows.map((r) => r.productId))])
   const at = new Date()
-  return rows.map((r) => ({ ...r, warning: rangeWarning(versions, r.productId, category, at) }))
+  return rows.map((r) => {
+    const target = rangeAuthorizationTarget(versions, r.productId, at)
+    return {
+      ...r,
+      warning: rangeWarning(versions, r.productId, category, at),
+      needsAuthorization: target !== null,
+      authorizationTarget: target ? { id: target.id!, version: target.version, prescriptionRequired: target.prescriptionRequired, controlled: target.controlled === true } : null,
+      awaitingAuthorization: r.active && target !== null && r.authorizedRuleVersionId !== target.id,
+    }
+  })
+}
+
+/**
+ * The caller's own valid Pharmacist credential recorded at this premises when they may authorize, or withdraw an
+ * authorization of, a prescription or controlled medicine in its range (canAuthorizeRangeMedicine: the
+ * Superintendent / PIC role and that credential, both at this premises; V2.1 §17, AC-31), otherwise null.
+ * Migration 0022 checks the same again.
+ */
+async function authorizingCredential(t: TransactionSql, c: Caller, premisesId: string): Promise<string | null> {
+  const day = await today(t)
+  if (!canAuthorizeRangeMedicine(c.access, await credentialFactsOf(t, c.userId), premisesId, day)) return null
+  return validPharmacistCredentialId(t, c.userId, day, premisesId)
+}
+
+/**
+ * The wording the pharmacist confirms when authorizing (web: range.authorizeNote), recorded with each
+ * authorization in the audit chain. Change the version when the wording changes.
+ */
+export const RANGE_ATTESTATION = 'range-authorization/2026-12-13'
+
+/**
+ * A refusal by migration 0022's trigger after the checks here passed (a credential suspended or a role ended in
+ * between): the caller's answer, not a server error (security review of PR C).
+ */
+function refusedByDatabase(e: unknown): never {
+  const code = (e as { code?: string }).code
+  if (code === '42501') throw new CatalogueError(403, 'not_permitted')
+  if (code === '23514' && /already authorized/.test(String((e as { message?: string }).message))) throw new CatalogueError(409, 'range_already_authorized')
+  throw e
 }
 
 const PRICE_COLUMNS = (t: TransactionSql) => t`
@@ -202,16 +272,22 @@ async function loadRow(t: TransactionSql, premisesId: string, productId: string,
   return r ? assortmentRow(r) : null
 }
 
-function auditRow(t: TransactionSql, c: Caller, r: AssortmentRow, action: string, before?: unknown) {
-  const { product: _p, packs: _k, warning: _w, ...state } = r
+/** A row's own state, as recorded in the audit chain (before and after use the same shape: security review of PR C). */
+function stateOf(r: AssortmentRow) {
+  const { product: _p, packs: _k, warning: _w, needsAuthorization: _n, authorizationTarget: _t, awaitingAuthorization: _a, ...state } = r
+  return state
+}
+
+function auditRow(t: TransactionSql, c: Caller, r: AssortmentRow, action: string, before?: AssortmentRow, reason?: string, extra?: Record<string, unknown>) {
   return appendAudit(t, c.organizationId, {
     ...actorOf(c),
     premisesId: r.premisesId,
     action,
     entityType: 'premises_assortment',
     entityId: r.id,
-    before,
-    after: state,
+    ...(before ? { before: stateOf(before) } : {}),
+    after: { ...stateOf(r), ...extra },
+    ...(reason ? { reason } : {}),
   })
 }
 
@@ -240,7 +316,12 @@ export async function listAssortment(deps: CatalogueDeps, c: Caller, premisesId:
       rows,
       prices,
       today: await today(t),
-      allowed: { manage: canManageAssortment(c.access, premisesId), prices: canManagePrices(c.access, premisesId), organizationPrices: canManagePrices(c.access, null) },
+      allowed: {
+        manage: canManageAssortment(c.access, premisesId),
+        prices: canManagePrices(c.access, premisesId),
+        organizationPrices: canManagePrices(c.access, null),
+        authorize: (await authorizingCredential(t, c, premisesId)) !== null,
+      },
     }
   })
 }
@@ -259,6 +340,8 @@ export async function addToAssortment(
     const product = await loadProduct(t, input.productId)
     if (product.lifecycle === 'Withdrawn') throw new CatalogueError(409, 'product_withdrawn')
     if (await loadRow(t, premisesId, input.productId)) throw new CatalogueError(409, 'assortment_exists')
+    // Adding never authorizes: a prescription or controlled medicine waits for the pharmacist in charge to
+    // authorize it as its own step, with the attestation (V2.1 §17, compliance review of PR C).
     try {
       await t`insert into premises_assortments (organization_id, premises_id, product_id, min_qty, reorder_point, max_qty, created_by)
         values (${c.organizationId}, ${premisesId}, ${input.productId}, ${input.minQty}, ${input.reorderPoint}, ${input.maxQty}, ${c.userId})`
@@ -293,19 +376,133 @@ export async function updateAssortment(deps: CatalogueDeps, c: Caller, premisesI
     }
     checkLevels(next)
     if (next.active && !before.active && before.product.lifecycle === 'Withdrawn') throw new CatalogueError(409, 'product_withdrawn')
+    // Taking a product out clears its authorization (migration 0022); putting it back never authorizes it.
     await t`update premises_assortments set active = ${next.active}, min_qty = ${next.minQty}, reorder_point = ${next.reorderPoint},
       max_qty = ${next.maxQty}, updated_by = ${c.userId} where id = ${before.id}`
     const [after] = await warned(t, [(await loadRow(t, premisesId, productId))!], premises.category)
-    const { product: _p, packs: _k, warning: _w, ...state } = before
-    await auditRow(t, c, after!, 'catalogue.assortment_updated', state)
+    await auditRow(t, c, after!, 'catalogue.assortment_updated', before)
     return after!
   })
 }
 
-/** Whether `premisesId` stocks the product (an active assortment row). Used by the eligibility check. */
-export async function stocks(t: TransactionSql, premisesId: string, productId: string): Promise<boolean> {
-  const [r] = await t`select active from premises_assortments where premises_id = ${premisesId} and product_id = ${productId}`
-  return r?.active === true
+/**
+ * Whether the caller's request is a retry of the change that took the row from `revision` to the one it has now:
+ * one change since, and it was this action by this caller (the last audit entry for the row). Then the row is
+ * returned instead of a conflict (security review of PR C), and nothing is posted twice.
+ */
+async function isRetry(t: TransactionSql, c: Caller, before: AssortmentRow, revision: number, action: string): Promise<boolean> {
+  if (before.revision !== revision + 1) return false
+  const [last] = await t`select action, actor_user_id from audit_events
+    where entity_type = 'premises_assortment' and entity_id = ${before.id} order by chain_position desc limit 1`
+  return last?.action === action && last.actor_user_id === c.userId
+}
+
+/**
+ * Loads the row for a pharmacist's decision (authorize, withdraw, decline): the caller must be the pharmacist in
+ * charge here with a valid credential recorded here, and the row locked. Returns the credential and the row.
+ */
+async function forPharmacist(t: TransactionSql, c: Caller, premisesId: string, productId: string, category: PremisesCategory) {
+  const credential = await authorizingCredential(t, c, premisesId)
+  if (!credential) throw new CatalogueError(403, 'not_permitted')
+  const row = await loadRow(t, premisesId, productId, true)
+  if (!row) throw new CatalogueError(404, 'assortment_not_found')
+  return { credential, before: (await warned(t, [row], category))[0]! }
+}
+
+/**
+ * The pharmacist in charge authorizes a prescription or controlled medicine in this premises' range, under the
+ * rule version it needs now (rangeAuthorizationTarget), having confirmed the attestation (V2.1 §17, AC-31). Names
+ * the revision seen. A retry of the same authorization returns it instead of a conflict (security review of PR C).
+ */
+export async function authorizeInRange(deps: CatalogueDeps, c: Caller, premisesId: string, productId: string, input: { revision: number; attested: true }): Promise<AssortmentRow> {
+  const premises = await premisesFor(deps, c, premisesId)
+  return tenant(deps, c, async (t) => {
+    const { credential, before } = await forPharmacist(t, c, premisesId, productId, premises.category)
+    const target = before.authorizationTarget
+    if (await isRetry(t, c, before, input.revision, 'catalogue.assortment_authorized')) return before
+    if (input.revision !== before.revision) throw new CatalogueError(409, 'assortment_changed')
+    if (!before.active) throw new CatalogueError(409, 'range_not_active')
+    if (!target) throw new CatalogueError(409, 'range_authorization_not_needed')
+    if (!before.awaitingAuthorization) throw new CatalogueError(409, 'range_already_authorized')
+    try {
+      await t`update premises_assortments set authorized_by = ${c.userId}, authorization_credential_id = ${credential},
+        authorized_rule_version_id = ${target.id}, updated_by = ${c.userId} where id = ${before.id}`
+    } catch (e) {
+      refusedByDatabase(e)
+    }
+    const [after] = await warned(t, [(await loadRow(t, premisesId, productId))!], premises.category)
+    await auditRow(t, c, after!, 'catalogue.assortment_authorized', before, undefined, { attested: input.attested, attestation: RANGE_ATTESTATION })
+    return after!
+  })
+}
+
+/**
+ * The pharmacist in charge withdraws an authorization, with a reason: the product stays in the range but is not
+ * sold until authorized again (provisional, 13 Dec 2026). A retry returns the withdrawn row.
+ */
+export async function withdrawInRange(
+  deps: CatalogueDeps,
+  c: Caller,
+  premisesId: string,
+  productId: string,
+  input: { revision: number; reason: string },
+): Promise<AssortmentRow> {
+  const premises = await premisesFor(deps, c, premisesId)
+  return tenant(deps, c, async (t) => {
+    const { before } = await forPharmacist(t, c, premisesId, productId, premises.category)
+    if (await isRetry(t, c, before, input.revision, 'catalogue.assortment_authorization_withdrawn')) return before
+    if (input.revision !== before.revision) throw new CatalogueError(409, 'assortment_changed')
+    if (!before.active) throw new CatalogueError(409, 'range_not_active')
+    // An authorization under an earlier rule version no longer covers the sale: nothing to withdraw (as the screen shows).
+    if (before.authorizedBy === null || before.awaitingAuthorization) throw new CatalogueError(409, 'range_not_authorized')
+    try {
+      await t`update premises_assortments set authorized_by = null, authorization_credential_id = null, authorized_rule_version_id = null,
+        updated_by = ${c.userId} where id = ${before.id}`
+    } catch (e) {
+      refusedByDatabase(e)
+    }
+    const [after] = await warned(t, [(await loadRow(t, premisesId, productId))!], premises.category)
+    await auditRow(t, c, after!, 'catalogue.assortment_authorization_withdrawn', before, input.reason)
+    return after!
+  })
+}
+
+/**
+ * The pharmacist in charge declines one awaiting authorization: it leaves the range, with the reason recorded.
+ * A retry returns the declined row.
+ */
+export async function declineInRange(
+  deps: CatalogueDeps,
+  c: Caller,
+  premisesId: string,
+  productId: string,
+  input: { revision: number; reason: string },
+): Promise<AssortmentRow> {
+  const premises = await premisesFor(deps, c, premisesId)
+  return tenant(deps, c, async (t) => {
+    const { before } = await forPharmacist(t, c, premisesId, productId, premises.category)
+    if (await isRetry(t, c, before, input.revision, 'catalogue.assortment_declined')) return before
+    if (input.revision !== before.revision) throw new CatalogueError(409, 'assortment_changed')
+    if (!before.active) throw new CatalogueError(409, 'range_not_active')
+    if (!before.needsAuthorization) throw new CatalogueError(409, 'range_authorization_not_needed')
+    if (!before.awaitingAuthorization) throw new CatalogueError(409, 'range_already_authorized')
+    await t`update premises_assortments set active = false, updated_by = ${c.userId} where id = ${before.id}`
+    const [after] = await warned(t, [(await loadRow(t, premisesId, productId))!], premises.category)
+    await auditRow(t, c, after!, 'catalogue.assortment_declined', before, input.reason)
+    return after!
+  })
+}
+
+/**
+ * Whether `premisesId` stocks the product (an active assortment row), and the rule version number under which
+ * the pharmacist in charge authorized it there, or null. Used by the eligibility check (productEligibility).
+ */
+export async function stocks(t: TransactionSql, premisesId: string, productId: string): Promise<{ inAssortment: boolean; rangeAuthorizedVersion: number | null }> {
+  const [r] = await t`select a.active, rv.version as authorized_version from premises_assortments a
+    left join regulatory_rule_versions rv on rv.id = a.authorized_rule_version_id
+    where a.premises_id = ${premisesId} and a.product_id = ${productId}`
+  const active = r?.active === true
+  return { inAssortment: active, rangeAuthorizedVersion: active && r!.authorized_version !== null ? Number(r!.authorized_version) : null }
 }
 
 // ---------------------------------------------------------------- prices

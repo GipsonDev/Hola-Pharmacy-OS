@@ -2,7 +2,9 @@
  * Premises assortment, prices and tax codes against a real Postgres, API as the non-superuser role (Phase 2
  * Step 2.3; V2.1 §3; decided 8 Dec 2026): the Owner anywhere and a General Manager at their own premises manage
  * assortment and premises prices; organization prices and tax codes are the Owner's; prices are whole TZS per
- * pack from today on; a product not in a premises' assortment is never sold there.
+ * pack from today on; a product not in a premises' assortment is never sold there. Step 2.3 PR C (V2.1 §17, AC-31,
+ * provisional): a prescription or controlled medicine in a range waits for a Superintendent / PIC at that premises
+ * with a valid Pharmacist credential.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -62,6 +64,10 @@ beforeAll(async () => {
     ['gm_a', 'a', 'General Manager', true],
     ['pharm_a', 'a', 'Superintendent / PIC', true],
     ['cash_a', 'a', 'Cashier', false],
+    // In charge at premises one but without any credential.
+    ['nocred_a', 'a', 'Superintendent / PIC', true],
+    // In charge at premises two (with a credential), and General Manager at both premises.
+    ['elsewhere_a', 'a', 'Superintendent / PIC', true],
     ['owner_b', 'b', 'Owner', true],
   ]
   const identity = app.identity!
@@ -69,7 +75,11 @@ beforeAll(async () => {
     const orgId = ids[`org_${org}`]!
     const [u] = await owner`insert into users (organization_id, full_name) values (${orgId}, ${k}) returning id`
     await owner`insert into role_assignments (organization_id, user_id, role, premises_id)
-      values (${orgId}, ${u!.id}, ${role}, ${role === 'Owner' ? null : ids[`one_${org}`]!})`
+      values (${orgId}, ${u!.id}, ${role}, ${role === 'Owner' ? null : ids[`${k === 'elsewhere_a' ? 'two' : 'one'}_${org}`]!})`
+    if (k === 'elsewhere_a') {
+      await owner`insert into role_assignments (organization_id, user_id, role, premises_id)
+        values (${orgId}, ${u!.id}, 'General Manager', ${ids.one_a!}), (${orgId}, ${u!.id}, 'General Manager', ${ids.two_a!})`
+    }
     ids[`user_${k}`] = u!.id
     const r = await createStaffLogin(
       { auth: identity.auth, repo: identity.repo, audit: identity.audit, breachedPasswordCheck: false },
@@ -83,6 +93,11 @@ beforeAll(async () => {
     values (${doc}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'0'.repeat(64)}, ${ids.org_a! + '/' + doc}, ${ids.user_pharm_a!})`
   await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
     values (${ids.org_a!}, ${ids.user_pharm_a!}, ${ids.one_a!}, 'Pharmacist', 'DEMO-PH-P', 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc}, ${ids.user_owner_a!})`
+  const doc2 = randomUUID()
+  await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
+    values (${doc2}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'1'.repeat(64)}, ${ids.org_a! + '/' + doc2}, ${ids.user_elsewhere_a!})`
+  await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
+    values (${ids.org_a!}, ${ids.user_elsewhere_a!}, ${ids.two_a!}, 'Pharmacist', 'DEMO-PH-E', 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc2}, ${ids.user_pharm_a!})`
 })
 
 afterAll(async () => {
@@ -95,11 +110,27 @@ const C = '/v1/catalogue'
 type Err = { error: { code: string } }
 type Pack = { id: string; code: string }
 type Product = { id: string; revision: number; taxCode: string; taxCodeConfirmedBy: string | null; taxCodeConfirmedAt: string | null; packs: Pack[]; allowed: { setTaxCode: boolean } }
-type Row = { productId: string; warning: string | null; active: boolean; revision: number; minQty: number | null; reorderPoint: number | null; maxQty: number | null }
+type Row = {
+  id: string
+  productId: string
+  warning: string | null
+  active: boolean
+  revision: number
+  minQty: number | null
+  reorderPoint: number | null
+  maxQty: number | null
+  authorizedBy: string | null
+  authorizedAt: string | null
+  authorizedRuleVersionId: string | null
+  authorizedRuleVersion: number | null
+  needsAuthorization: boolean
+  authorizationTarget: { id: string; version: number; prescriptionRequired: boolean; controlled: boolean } | null
+  awaitingAuthorization: boolean
+}
 const code = (r: { json: () => unknown }) => (r.json() as Err).error.code
 
 /** A Draft product (Owner) with Tablet and Box packs; optionally made Active with an approved rule version for retail. */
-async function product(opts: { active?: boolean; category?: string } = {}): Promise<Product> {
+async function product(opts: { active?: boolean; category?: string; rx?: boolean } = {}): Promise<Product> {
   const res = await call('POST', `${C}/products`, {
     jar: jars.owner_a!,
     body: {
@@ -123,7 +154,7 @@ async function product(opts: { active?: boolean; category?: string } = {}): Prom
         jar: jars.owner_a!,
         body: {
           permittedCategories: ['Retail Pharmacy'],
-          prescriptionRequired: false,
+          prescriptionRequired: opts.rx ?? false,
           controlled: false,
           sourceReference: 'Fictional demo — pharmacist to confirm',
           sourceAuthority: 'Fictional authority (demo)',
@@ -146,6 +177,7 @@ const eligibility = async (productId: string, premises: string, who = 'owner_a')
   (await call('GET', `${C}/eligibility?productId=${productId}&premisesId=${ids[premises]!}`, { jar: jars[who]! })).json() as {
     status: string
     inAssortment: boolean
+    rangeAuthorized: boolean
     prices: Array<{ code: string; priceTzs: number | null; source: string | null; priced: boolean }>
   }
 
@@ -268,12 +300,206 @@ describe('prices: whole TZS per pack, by date and premises (V2.1 §3)', () => {
   })
 })
 
+describe('AC-31: prescription and controlled medicines in a range wait for the pharmacist at that premises (V2.1 §17, provisional)', () => {
+  const rangeUrl = (premises: string, productId: string, what: string) => `${C}/premises/${ids[premises]!}/assortment/${productId}/${what}`
+  const authorize = (who: string, premises: string, productId: string, revision: number, body: object = { attested: true }) =>
+    call('POST', rangeUrl(premises, productId, 'authorize'), { jar: jars[who]!, body: { revision, ...body } })
+  const decline = (who: string, premises: string, productId: string, body: object) => call('POST', rangeUrl(premises, productId, 'decline'), { jar: jars[who]!, body })
+  const withdraw = (who: string, premises: string, productId: string, body: object) => call('POST', rangeUrl(premises, productId, 'withdraw'), { jar: jars[who]!, body })
+  const patch = (who: string, premises: string, productId: string, body: object) =>
+    call('PATCH', `${C}/premises/${ids[premises]!}/assortment/${productId}`, { jar: jars[who]!, body })
+  const list = async (who: string, premises: string) =>
+    (await call('GET', `${C}/premises/${ids[premises]!}/assortment`, { jar: jars[who]! })).json() as { rows: Row[]; allowed: { authorize: boolean } }
+  const history = (assortmentId: string) =>
+    withTenant(api, ids.org_a!, (t) => t`select kind, by_user_id, rule_version_id from premises_assortment_authorizations where assortment_id = ${assortmentId} order by occurred_at`)
+  const actions = (entityId: string) =>
+    withTenant(api, ids.org_a!, (t) => t`select action, actor_user_id, reason from audit_events where entity_id = ${entityId} order by chain_position`)
+  /** A further approved rule version, in force from today (the highest covering version wins). */
+  async function newVersion(productId: string, flags: { prescriptionRequired: boolean; controlled: boolean }) {
+    const v = (
+      await call('POST', `${C}/products/${productId}/rule-versions`, {
+        jar: jars.owner_a!,
+        body: {
+          permittedCategories: ['Retail Pharmacy'],
+          ...flags,
+          sourceReference: 'Fictional demo — pharmacist to confirm',
+          sourceAuthority: 'Fictional authority (demo)',
+          sourceCheckedOn: today,
+          effectiveFrom: today,
+          effectiveTo: null,
+        },
+      })
+    ).json() as { id: string; revision: number; version: number }
+    const sub = (await call('POST', `${C}/products/${productId}/rule-versions/${v.id}/status`, { jar: jars.owner_a!, body: { to: 'Pending review', revision: v.revision } })).json() as { revision: number }
+    expect((await call('POST', `${C}/products/${productId}/rule-versions/${v.id}/status`, { jar: jars.pharm_a!, body: { to: 'Approved', revision: sub.revision } })).statusCode).toBe(200)
+    return v
+  }
+
+  it('AC-05, AC-31: a General Manager adds one; it waits, and the sale check refuses it until the pharmacist there authorizes with the attestation', async () => {
+    const p = await product({ active: true, rx: true })
+    const added = (await addRow('gm_a', 'one_a', p.id)).json() as Row
+    expect(added).toMatchObject({ authorizedBy: null, authorizedAt: null, needsAuthorization: true, awaitingAuthorization: true, authorizationTarget: { version: 1, prescriptionRequired: true } })
+    expect(await eligibility(p.id, 'one_a')).toMatchObject({ status: 'notAuthorizedInRange', inAssortment: true, rangeAuthorized: false })
+    expect((await list('gm_a', 'one_a')).allowed.authorize).toBe(false)
+    expect((await list('pharm_a', 'one_a')).allowed.authorize).toBe(true)
+    expect((await list('elsewhere_a', 'one_a')).allowed.authorize).toBe(false)
+
+    // App role is not professional authority: the Owner, the General Manager, a PIC without a credential, and the
+    // pharmacist in charge at another premises (credential recorded there, General Manager here) are all refused.
+    for (const who of ['owner_a', 'gm_a', 'nocred_a', 'elsewhere_a']) {
+      const res = await authorize(who, 'one_a', p.id, added.revision)
+      expect([who, res.statusCode, code(res)]).toEqual([who, 403, 'not_permitted'])
+    }
+    // The attestation is required.
+    expect((await authorize('pharm_a', 'one_a', p.id, added.revision, {})).statusCode).toBe(400)
+    expect((await authorize('pharm_a', 'one_a', p.id, added.revision, { attested: false })).statusCode).toBe(400)
+    expect(code(await authorize('pharm_a', 'one_a', p.id, added.revision + 1))).toBe('assortment_changed')
+    const res = await authorize('pharm_a', 'one_a', p.id, added.revision)
+    expect(res.statusCode).toBe(200)
+    const done = res.json() as Row
+    expect(done).toMatchObject({ authorizedBy: ids.user_pharm_a, authorizedRuleVersion: 1, awaitingAuthorization: false })
+    const [stored] = await owner`select c.registration_number from premises_assortments a join professional_credentials c on c.id = a.authorization_credential_id where a.id = ${added.id}`
+    expect(stored!.registration_number).toBe('DEMO-PH-P')
+    expect(await eligibility(p.id, 'one_a')).toMatchObject({ status: 'prescriptionRequired', rangeAuthorized: true })
+    // A retry of the same request returns the authorization; a later one is refused.
+    const again = await authorize('pharm_a', 'one_a', p.id, added.revision)
+    expect([again.statusCode, (again.json() as Row).revision]).toEqual([200, done.revision])
+    expect(code(await authorize('pharm_a', 'one_a', p.id, done.revision))).toBe('range_already_authorized')
+    expect((await history(added.id)).map((h) => [h.kind, h.by_user_id])).toEqual([['Authorized', ids.user_pharm_a]])
+    expect((await actions(added.id)).map((e) => [e.action, e.actor_user_id])).toEqual([
+      ['catalogue.assortment_added', ids.user_gm_a],
+      ['catalogue.assortment_authorized', ids.user_pharm_a],
+    ])
+  })
+
+  it('adding or putting back never authorizes, even for the pharmacist in charge; taking it out clears it', async () => {
+    const p = await product({ active: true, rx: true })
+    // elsewhere_a is General Manager at both premises and in charge, with a credential, at premises two.
+    let row = (await addRow('elsewhere_a', 'two_a', p.id)).json() as Row
+    expect(row).toMatchObject({ authorizedBy: null, awaitingAuthorization: true })
+    row = (await authorize('elsewhere_a', 'two_a', p.id, row.revision)).json() as Row
+    expect(row.authorizedBy).toBe(ids.user_elsewhere_a)
+    // Stock level changes keep it; taking it out clears it; putting it back waits again.
+    row = (await patch('elsewhere_a', 'two_a', p.id, { maxQty: 500, revision: row.revision })).json() as Row
+    expect(row.authorizedBy).toBe(ids.user_elsewhere_a)
+    row = (await patch('elsewhere_a', 'two_a', p.id, { active: false, revision: row.revision })).json() as Row
+    expect(row).toMatchObject({ active: false, authorizedBy: null })
+    row = (await patch('elsewhere_a', 'two_a', p.id, { active: true, revision: row.revision })).json() as Row
+    expect(row).toMatchObject({ active: true, authorizedBy: null, awaitingAuthorization: true })
+    expect((await eligibility(p.id, 'two_a')).status).toBe('notAuthorizedInRange')
+    // Taking it out is not a withdrawal: the history records the authorization as cleared, by whoever took it out.
+    expect((await history(row.id)).map((h) => [h.kind, h.by_user_id])).toEqual([
+      ['Authorized', ids.user_elsewhere_a],
+      ['Cleared', ids.user_elsewhere_a],
+    ])
+  })
+
+  it('AC-05, AC-31: a new approved rule version needs a new authorization under it', async () => {
+    const p = await product({ active: true, rx: true })
+    let row = (await addRow('gm_a', 'one_a', p.id)).json() as Row
+    row = (await authorize('pharm_a', 'one_a', p.id, row.revision)).json() as Row
+    expect(row.authorizedRuleVersion).toBe(1)
+    const v2 = await newVersion(p.id, { prescriptionRequired: true, controlled: true })
+    row = (await list('owner_a', 'one_a')).rows.find((r) => r.productId === p.id)!
+    expect(row).toMatchObject({ authorizedRuleVersion: 1, awaitingAuthorization: true, authorizationTarget: { id: v2.id, controlled: true } })
+    expect((await eligibility(p.id, 'one_a')).status).toBe('notAuthorizedInRange')
+    // The earlier authorization no longer covers the sale, so there is nothing to withdraw.
+    expect(code(await withdraw('pharm_a', 'one_a', p.id, { revision: row.revision, reason: 'Old version' }))).toBe('range_not_authorized')
+    row = (await authorize('pharm_a', 'one_a', p.id, row.revision)).json() as Row
+    expect(row).toMatchObject({ authorizedRuleVersionId: v2.id, awaitingAuthorization: false })
+    expect((await eligibility(p.id, 'one_a')).status).not.toBe('notAuthorizedInRange')
+    expect((await history(row.id)).map((h) => h.kind)).toEqual(['Authorized', 'Authorized'])
+  })
+
+  it('the pharmacist in charge withdraws an authorization with a reason; it stays in the range and waits', async () => {
+    const p = await product({ active: true, rx: true })
+    let row = (await addRow('owner_a', 'two_a', p.id)).json() as Row
+    expect(code(await withdraw('elsewhere_a', 'two_a', p.id, { revision: row.revision, reason: 'Not yet' }))).toBe('range_not_authorized')
+    row = (await authorize('elsewhere_a', 'two_a', p.id, row.revision)).json() as Row
+    // The Owner, the General Manager and the pharmacist at the other premises cannot withdraw it; a reason is required.
+    for (const who of ['owner_a', 'gm_a', 'pharm_a']) {
+      const res = await withdraw(who, 'two_a', p.id, { revision: row.revision, reason: 'Licence condition changed' })
+      expect([who, res.statusCode]).toEqual([who, 403])
+    }
+    expect((await withdraw('elsewhere_a', 'two_a', p.id, { revision: row.revision })).statusCode).toBe(400)
+    const res = await withdraw('elsewhere_a', 'two_a', p.id, { revision: row.revision, reason: 'Licence condition changed' })
+    expect(res.statusCode).toBe(200)
+    const out = res.json() as Row
+    expect(out).toMatchObject({ active: true, authorizedBy: null, awaitingAuthorization: true })
+    const retry = await withdraw('elsewhere_a', 'two_a', p.id, { revision: row.revision, reason: 'Licence condition changed' })
+    expect([retry.statusCode, (retry.json() as Row).revision]).toEqual([200, out.revision])
+    expect((await eligibility(p.id, 'two_a')).status).toBe('notAuthorizedInRange')
+    expect((await history(row.id)).map((h) => [h.kind, h.by_user_id])).toEqual([
+      ['Authorized', ids.user_elsewhere_a],
+      ['Withdrawn', ids.user_elsewhere_a],
+    ])
+    const events = (await actions(row.id)).filter((e) => e.action === 'catalogue.assortment_authorization_withdrawn')
+    expect(events.map((e) => [e.actor_user_id, e.reason])).toEqual([[ids.user_elsewhere_a, 'Licence condition changed']])
+  })
+
+  it('the pharmacist declines one awaiting authorization, with a reason; it leaves the range', async () => {
+    const p = await product({ active: true, rx: true })
+    const row = (await addRow('gm_a', 'one_a', p.id)).json() as Row
+    expect((await decline('gm_a', 'one_a', p.id, { revision: row.revision, reason: 'Not for this branch' })).statusCode).toBe(403)
+    expect((await decline('pharm_a', 'one_a', p.id, { revision: row.revision })).statusCode).toBe(400)
+    const res = await decline('pharm_a', 'one_a', p.id, { revision: row.revision, reason: 'Not for this branch' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ active: false, authorizedBy: null })
+    const retry = await decline('pharm_a', 'one_a', p.id, { revision: row.revision, reason: 'Not for this branch' })
+    expect(retry.statusCode).toBe(200)
+    expect(code(await decline('pharm_a', 'one_a', p.id, { revision: (res.json() as Row).revision, reason: 'Again' }))).toBe('range_not_active')
+    const [e] = await withTenant(api, ids.org_a!, (t) => t`select reason from audit_events where entity_id = ${row.id} and action = 'catalogue.assortment_declined'`)
+    expect(e!.reason).toBe('Not for this branch')
+    expect((await eligibility(p.id, 'one_a')).status).toBe('notInAssortment')
+  })
+
+  it('AC-31: a stale authorize, withdraw or decline after a different change by the same person is a conflict, not a retry', async () => {
+    const p = await product({ active: true, rx: true })
+    // elsewhere_a manages the range at premises two and is in charge there.
+    let row = (await addRow('elsewhere_a', 'two_a', p.id)).json() as Row
+    row = (await authorize('elsewhere_a', 'two_a', p.id, row.revision)).json() as Row
+    const seen = row.revision
+    row = (await patch('elsewhere_a', 'two_a', p.id, { maxQty: 50, revision: seen })).json() as Row
+    expect(code(await withdraw('elsewhere_a', 'two_a', p.id, { revision: seen, reason: 'Stale form' }))).toBe('assortment_changed')
+    const waiting = (await addRow('elsewhere_a', 'two_a', (await product({ active: true, rx: true })).id)).json() as Row
+    await patch('elsewhere_a', 'two_a', waiting.productId, { maxQty: 50, revision: waiting.revision })
+    expect(code(await authorize('elsewhere_a', 'two_a', waiting.productId, waiting.revision))).toBe('assortment_changed')
+    expect(row.authorizedBy).toBe(ids.user_elsewhere_a)
+    const other = (await addRow('elsewhere_a', 'two_a', (await product({ active: true, rx: true })).id)).json() as Row
+    const out = (await patch('elsewhere_a', 'two_a', other.productId, { active: false, revision: other.revision })).json() as Row
+    expect(out.active).toBe(false)
+    expect(code(await decline('elsewhere_a', 'two_a', other.productId, { revision: other.revision, reason: 'Stale form' }))).toBe('assortment_changed')
+    const declined = await withTenant(api, ids.org_a!, (t) => t`select 1 from audit_events where entity_id = ${other.id} and action = 'catalogue.assortment_declined'`)
+    expect(declined).toHaveLength(0)
+  })
+
+  it('an over-the-counter product needs no authorization; another organization cannot reach the premises', async () => {
+    const p = await product({ active: true })
+    const row = (await addRow('gm_a', 'one_a', p.id)).json() as Row
+    expect(row).toMatchObject({ needsAuthorization: false, awaitingAuthorization: false, authorizationTarget: null })
+    expect(code(await authorize('pharm_a', 'one_a', p.id, row.revision))).toBe('range_authorization_not_needed')
+    expect((await eligibility(p.id, 'one_a')).status).toBe('eligible')
+    const other = await authorize('owner_b', 'one_a', p.id, row.revision)
+    expect(other.statusCode).toBe(404)
+  })
+})
+
 describe('audit (AC-27)', () => {
   it('every assortment, price and tax change is in the chain, which still verifies', async () => {
     const rows = await withTenant(api, ids.org_a!, (t) => t`select distinct action from audit_events
-      where action in ('catalogue.assortment_added', 'catalogue.assortment_updated', 'catalogue.price_set', 'catalogue.price_cancelled', 'catalogue.tax_code_set')`)
+      where action in ('catalogue.assortment_added', 'catalogue.assortment_updated', 'catalogue.assortment_authorized', 'catalogue.assortment_declined',
+        'catalogue.assortment_authorization_withdrawn', 'catalogue.price_set', 'catalogue.price_cancelled', 'catalogue.tax_code_set')`)
     expect(rows.map((r) => r.action as string).sort()).toEqual(
-      ['catalogue.assortment_added', 'catalogue.assortment_updated', 'catalogue.price_cancelled', 'catalogue.price_set', 'catalogue.tax_code_set'].sort(),
+      [
+        'catalogue.assortment_added',
+        'catalogue.assortment_updated',
+        'catalogue.assortment_authorized',
+        'catalogue.assortment_declined',
+        'catalogue.assortment_authorization_withdrawn',
+        'catalogue.price_cancelled',
+        'catalogue.price_set',
+        'catalogue.tax_code_set',
+      ].sort(),
     )
     const report = await withTenant(api, ids.org_a!, (t) => verifyAuditChain(t, ids.org_a!))
     expect(report.ok).toBe(true)

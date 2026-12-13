@@ -110,6 +110,14 @@ export const catalogue = {
     api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment`, { body: b }),
   updateAssortment: (premisesId: string, productId: string, b: Partial<AssortmentLevels> & { active?: boolean; revision: number }) =>
     api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment/${enc(productId)}`, { method: 'PATCH', body: b }),
+  /** The pharmacist in charge authorizes a prescription or controlled medicine in the range (V2.1 §17, AC-31). */
+  authorizeInRange: (premisesId: string, productId: string, b: { revision: number; attested: true }) =>
+    api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment/${enc(productId)}/authorize`, { body: b }),
+  /** The pharmacist in charge withdraws an authorization, with a reason; the medicine waits again. */
+  withdrawInRange: (premisesId: string, productId: string, b: { revision: number; reason: string }) =>
+    api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment/${enc(productId)}/withdraw`, { body: b }),
+  declineInRange: (premisesId: string, productId: string, b: { revision: number; reason: string }) =>
+    api<AssortmentRow>(`${C}/premises/${enc(premisesId)}/assortment/${enc(productId)}/decline`, { body: b }),
 }
 
 /** Shapes of the Step 2.3 routes: price entries, a premises' range, tax codes. Prices are whole TZS. */
@@ -141,6 +149,18 @@ export type AssortmentRow = AssortmentLevels & {
   createdAt: string
   updatedBy: string | null
   updatedAt: string
+  /** The pharmacist who authorized a prescription or controlled medicine here, when, on which credential and under which rule version (V2.1 §17). */
+  authorizedBy: string | null
+  authorizedAt: string | null
+  authorizationCredentialId: string | null
+  authorizedRuleVersionId: string | null
+  authorizedRuleVersion: number | null
+  /** It is a prescription or controlled medicine, so it sells here only once authorized. */
+  needsAuthorization: boolean
+  /** The rule version an authorization must name now, with what it requires; null when none is needed. */
+  authorizationTarget: { id: string; version: number; prescriptionRequired: boolean; controlled: boolean } | null
+  /** In the range and waiting for an authorization under `authorizationTarget`. */
+  awaitingAuthorization: boolean
   product: Pick<ProductSummary, 'productNumber' | 'genericName' | 'brandName' | 'strength' | 'dosageForm' | 'category' | 'lifecycle' | 'demo' | 'baseUnit'> & {
     taxCode: TaxCode
     taxCodeConfirmed: boolean
@@ -155,7 +175,8 @@ export type AssortmentList = {
   rows: AssortmentRow[]
   prices: PriceEntryView[]
   today: string
-  allowed: { manage: boolean; prices: boolean; organizationPrices: boolean }
+  /** `authorize`: the caller is the Superintendent / PIC here with a valid Pharmacist credential. */
+  allowed: { manage: boolean; prices: boolean; organizationPrices: boolean; authorize: boolean }
 }
 
 const TZS = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })

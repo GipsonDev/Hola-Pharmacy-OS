@@ -197,6 +197,22 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     en: 'This product\'s settings at the premises changed since you opened them; check them again before continuing',
     sw: 'Mipangilio ya bidhaa hii katika tawi imebadilika tangu ulipoifungua; ikague tena kabla ya kuendelea',
   },
+  range_not_active: {
+    en: 'This product is not in the range at this premises: put it back first',
+    sw: 'Bidhaa hii haiko kwenye orodha ya tawi hili: irudishe kwanza',
+  },
+  range_already_authorized: {
+    en: 'A pharmacist has already authorized this product at this premises under its current rule version',
+    sw: 'Mfamasia tayari ameidhinisha bidhaa hii katika tawi hili chini ya toleo lake la kanuni linalotumika',
+  },
+  range_not_authorized: {
+    en: 'This product has no authorization at this premises to withdraw',
+    sw: 'Bidhaa hii haina idhini katika tawi hili ya kuondoa',
+  },
+  range_authorization_not_needed: {
+    en: 'This product needs no pharmacist authorization: it is not a prescription or controlled medicine',
+    sw: 'Bidhaa hii haihitaji idhini ya mfamasia: si dawa ya agizo la daktari wala dawa inayodhibitiwa',
+  },
   pack_not_whole_multiple: {
     en: 'Each pack must hold a whole number of the next smaller pack, so it can be broken without leftovers',
     sw: 'Kila kifungashio kiwe na idadi kamili ya kifungashio kidogo kinachofuata, ili kifunguliwe bila mabaki',
