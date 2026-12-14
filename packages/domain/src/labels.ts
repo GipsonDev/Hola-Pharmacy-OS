@@ -3,7 +3,7 @@
  * back office and POS (screens). The Kiswahili is a DRAFT: have a native speaker check it before
  * the pilot.
  */
-import type { AppRole, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus, TaxCode } from './types.ts'
+import type { AppRole, BatchStatus, CredentialDesignation, CredentialStatus, LicenceStatus, PremisesCategory, ProductCategory, ProductLifecycle, RuleVersionStatus, TaxCode } from './types.ts'
 
 export type Lang = 'en' | 'sw'
 export type Label = Readonly<Record<Lang, string>>
@@ -31,6 +31,15 @@ export const LOCATION_KIND_LABELS: Readonly<Record<LocationKind, Label>> = {
   'Cold room': { en: 'Cold room', sw: 'Chumba cha baridi' },
   'Receiving bay': { en: 'Receiving bay', sw: 'Sehemu ya kupokelea mzigo' },
   'In transit': { en: 'In transit', sw: 'Njiani' },
+}
+
+/** A batch's status, organization-wide (Step 2.5). Every status but Available keeps it off sale. */
+export const BATCH_STATUS_LABELS: Readonly<Record<BatchStatus, Label>> = {
+  Available: { en: 'Available', sw: 'Inapatikana' },
+  Quarantined: { en: 'Quarantined', sw: 'Imetengwa (karantini)' },
+  Suspended: { en: 'Suspended', sw: 'Imesimamishwa' },
+  Recalled: { en: 'Recalled', sw: 'Imeondolewa sokoni (recall)' },
+  Damaged: { en: 'Damaged', sw: 'Imeharibika' },
 }
 
 /** API error messages by code. Unknown codes fall back to the code itself. */

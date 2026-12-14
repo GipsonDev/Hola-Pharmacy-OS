@@ -13,7 +13,7 @@ import { ApiError } from './lib/api.ts'
 import { meQuery, sessionChanged, STAGE_PATH, stageOf, type Stage } from './lib/session.ts'
 import { ChangePasswordScreen, EnrolScreen, SignInScreen, VerifyScreen } from './screens/auth.tsx'
 import { ShellLayout } from './screens/layout.tsx'
-import { AuditPage, CataloguePage, HomePage, NotFoundPage, OrganizationPage, PeoplePage, PersonPage, PremisesDetailPage, PremisesPage, ProductPage } from './screens/pages.tsx'
+import { AuditPage, BatchPage, CataloguePage, HomePage, InventoryPage, NotFoundPage, OpeningStockPage, OrganizationPage, PeoplePage, PersonPage, PremisesDetailPage, PremisesPage, ProductPage } from './screens/pages.tsx'
 
 /**
  * Routes are defined in code (no generated route tree). Each route sends a session to the screen
@@ -92,6 +92,16 @@ const productRoute = createRoute({
     return <ProductPage key={productId} productId={productId} />
   },
 })
+const inventoryRoute = createRoute({ getParentRoute: () => shellRoute, path: '/inventory', component: InventoryPage })
+const openingStockRoute = createRoute({ getParentRoute: () => shellRoute, path: '/inventory/opening-stock', component: OpeningStockPage })
+const batchRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/inventory/batches/$batchId',
+  component: function BatchRoute() {
+    const { batchId } = batchRoute.useParams()
+    return <BatchPage key={batchId} batchId={batchId} />
+  },
+})
 const auditRoute = createRoute({ getParentRoute: () => shellRoute, path: '/audit', component: AuditPage })
 
 export const routeTree = rootRoute.addChildren([
@@ -99,7 +109,7 @@ export const routeTree = rootRoute.addChildren([
   verifyRoute,
   passwordRoute,
   twoStepRoute,
-  shellRoute.addChildren([homeRoute, organizationRoute, premisesRoute, premisesDetailRoute, catalogueRoute, productRoute, peopleRoute, personRoute, auditRoute]),
+  shellRoute.addChildren([homeRoute, organizationRoute, premisesRoute, premisesDetailRoute, catalogueRoute, productRoute, inventoryRoute, openingStockRoute, batchRoute, peopleRoute, personRoute, auditRoute]),
 ])
 
 export function makeRouter(queryClient: QueryClient, history?: RouterHistory) {

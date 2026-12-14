@@ -1,5 +1,6 @@
 import {
   APP_ROLE_LABELS,
+  BATCH_STATUS_LABELS,
   CREDENTIAL_DESIGNATION_LABELS,
   CREDENTIAL_STATUS_LABELS,
   ERROR_MESSAGES,
@@ -13,6 +14,7 @@ import {
   RULE_VERSION_STATUS_LABELS,
   TAX_CODE_LABELS,
   type AppRole,
+  type BatchStatus,
   type CredentialDesignation,
   type CredentialStatus,
   type Label,
@@ -43,6 +45,7 @@ export function useLabels() {
     locationKind: (k: LocationKind) => pick(LOCATION_KIND_LABELS[k], k),
     obligationKind: (k: ObligationKind) => pick(OBLIGATION_KIND_LABELS[k], k),
     role: (r: AppRole) => pick(APP_ROLE_LABELS[r], r),
+    batchStatus: (s: BatchStatus) => pick(BATCH_STATUS_LABELS[s], s),
     designation: (d: CredentialDesignation) => pick(CREDENTIAL_DESIGNATION_LABELS[d], d),
     credentialStatus: (s: CredentialStatus) => pick(CREDENTIAL_STATUS_LABELS[s], s),
     lifecycle: (l: ProductLifecycle) => pick(PRODUCT_LIFECYCLE_LABELS[l], l),

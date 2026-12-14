@@ -9,7 +9,7 @@ import { canSeeStaff } from './people.ts'
  * refuse: every screen's data is still checked by the API (CLAUDE.md non-negotiable 5).
  */
 
-export type BackOfficeSection = 'home' | 'organization' | 'premises' | 'catalogue' | 'people' | 'audit'
+export type BackOfficeSection = 'home' | 'organization' | 'premises' | 'catalogue' | 'inventory' | 'people' | 'audit'
 
 /**
  * The premises screens (details, activation, Compliance Register): an Owner, and a General Manager or
@@ -28,6 +28,8 @@ export function backOfficeSections(s: StaffAccess): BackOfficeSection[] {
   if (canSeePremisesAdmin(s)) sections.push('premises')
   // Every staff member reads the catalogue (Step 2.1); the API decides who changes it.
   if (s.assignments.length) sections.push('catalogue')
+  // Stock at a premises (Step 2.5 PR C1): staff assigned to one, and the Owner; the API checks each premises.
+  if (s.assignments.some((a) => a.role === 'Owner' || (a.role !== 'System Administrator' && a.premisesId !== null))) sections.push('inventory')
   if (canSeeStaff(s)) sections.push('people')
   if (auditScope(s) !== null) sections.push('audit')
   return sections
