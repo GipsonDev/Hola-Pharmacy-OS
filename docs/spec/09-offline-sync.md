@@ -72,3 +72,29 @@
   • Status: Online/Synced; Offline/Local queue safe; Syncing (N pending); Action required (N); last sync time.
 
   • Use UPS/power protection for fixed counters and network equipment.
+
+## As built (Phase 2 Step 2.4 PR B, decided 14 Dec 2026)
+
+Sync replay re-checks each line of a replayed sale (`saleLineIssues`, packages/rules; called by `decideSale`). Any issue sends the sale to **review_required**, never rejected: it happened at the counter, and it is kept (non-negotiable 11). The reasons name the line ("Line 1: …").
+
+| Fact | Judged at | Why |
+|---|---|---|
+| Rule version in force and the premises type it permits (AC-05) | the time of the sale | Rule versions are dated, so the server knows what applied then |
+| The line names that rule version | the time of the sale | The counter must have used the right version |
+| A prescription or controlled medicine sold offline, with no approved offline policy (§11.3 offline matrix: default deny) | the time of the sale | The counter must not sell it offline; the reason asks for pharmacist review |
+| The batch had already expired when sold, from the start of its expiry day in Dar es Salaam (AC-07) | the time of the sale | Expiry is a date |
+| Product lifecycle Active | replay | Not kept with history: a product suspended or withdrawn while the counter was offline is looked at |
+| The rule version used is suspended now | replay | Only its current status is kept; the reason says "suspended now", never that the counter sold under a suspension |
+| The premises stocks the product; a restricted one is authorized in the range under the version used (AC-31) | replay | Kept only as they are now |
+| The batch is recalled, quarantined or blocked now (AC-07) | replay | A recall must reach sales made before it was known |
+| Product, batch and pack belong together; base units = pack quantity × factor (AC-09) | replay | Pack factors are frozen once a product is approved, so now equals then |
+
+- A product or batch the server does not know, or one of another organization, also goes to review (decided 14 Dec 2026).
+- The facts come from the catalogue (`saleProductFacts`) and inventory (`batchFacts`) services, at the terminal's premises; sync never reads their tables.
+- Every replayed sale is judged as made offline. Before Step 4.1: either an online sale never goes through the sync path, or the event records that it was made online, with the professional approval reference, and replay checks it.
+- Not yet:
+  - AC-21 (a restricted sale blocked when the cached rule or authorization is older than the approved age) needs the event to carry the age of the counter's cache; Phase 5.
+  - The professional authority behind a restricted line (once an offline or online restricted flow exists, replay checks the approver's credential at that premises at the time of the sale).
+  - Who resolves a review item with a restricted-medicine line: only a holder of a verified, unexpired credential at that premises (non-negotiable 6; review queue, Phase 5).
+  - Whether the batch was held at this premises, the line price against the price at the time of the sale, stock, and posting the sale to the ledger (`postReplayedSale`, Phase 4/5).
+  - Reasons are English only; the Sync Centre needs them in Kiswahili too (reason codes with parameters).

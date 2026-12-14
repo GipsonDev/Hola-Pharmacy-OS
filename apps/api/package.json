@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "audit:verify": "tsx src/audit-verify.ts",
+    "ledger:check": "tsx src/ledger-check.ts",
     "create-owner": "tsx src/create-owner.ts",
     "seed:demo-catalogue": "tsx src/seed-demo-catalogue.ts",
     "typecheck": "tsc -p .",

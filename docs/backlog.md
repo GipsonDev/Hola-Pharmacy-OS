@@ -121,7 +121,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
   - [x] PR B: Catalogue screens (list and search, create with pack rows and the pack line, product detail with packs, history and lifecycle actions; Demo badge; "reviewed and approved by the same person" flag; English and Kiswahili); `catalogue.*` actions in the audit screen's action filter. Every staff member with a role sees Catalogue in the menu (read-only unless the API allows more)
   - [ ] Have a native speaker check the catalogue's Kiswahili strings (draft, like the rest of sw.ts)
   - [ ] Optional: product and pack edits (PATCH) carry the revision the user saw, as lifecycle moves do, so an edit made after the last refresh is refused rather than combined (security review of PR B; today only changed fields are sent) **Decided 8 Dec 2026 (recommended default, owner asked for it):** yes, as lifecycle moves and rule versions already do.
-  - [ ] From Step 2.2 on, sync replay must check the product's lifecycle (a product suspended while a counter was offline), not only the counter
+  - [ ] From Step 2.2 on, sync replay must check the product's lifecycle (a product suspended while a counter was offline), not only the counter. Built in Step 2.4 PR B (`saleLineIssues`)
   - [ ] Ask the superintendent pharmacist: is "checked against the registration and the supplier information" the right review standard, or should the reviewer confirm the TMDA register entry and record where it was checked? **Provisional default from 8 Dec 2026, until the superintendent pharmacist signs off:** the reviewer confirms the TMDA register entry and records where it was checked (added to the review step later).
   - [ ] Once a deputy steward is named (ADR 0012), require a different pharmacist to approve than the one who reviewed
   - [ ] Step 2.4: AC-09 ledger test. **Decided 14 Dec 2026:** stock is kept in whole base units only, so breaking a box is not a ledger movement; AC-09 as written ("deducts correct base units and preserves batch") is met by a sale in any pack deducting pack × factor base units from the batch it was taken from (posting tests in packages/rules, packages/db and apps/api). Counting sealed packs separately is a Release 2 item
@@ -160,10 +160,21 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
   - [ ] Later: bulk catalogue import that creates Draft products with packs (a pharmacist still reviews and approves each, AC-09); opening-stock import by counted batch and expiry brought forward from Step 6.4 once the ledger exists (Steps 2.4–2.5); stock-on-hand export by batch and expiry
 - [ ] Batches, posting service for movements, nightly drift check, counts with approval (AC-14)
   - [ ] Step 2.4 PR A: migration 0023 (`stock_postings`, one posting per idempotency key; `post_stock` and `reverse_stock_posting` are the only way to write the ledger, the API role lost its insert grant; whole-posting reversals; no negative stock online; batch cost optional until goods receipts), rules (`movementLines`, `postingProblems`), the posting service in apps/api `modules/inventory` with no routes, a test that only the posting service writes the ledger, a property test that balances always equal the ledger (spec 05, "As built")
-  - [ ] Step 2.4 PR B: nightly ledger check (a cron or systemd command, no pg-boss; per organization through withTenant(); decided 14 Dec 2026) and sync replay re-checking each sale line's product (`decideSale`; anything changed since the sale gives review_required, never rejected)
+  - [ ] Step 2.4 PR B: nightly ledger check (a cron or systemd command, no pg-boss; per organization through withTenant() as the jobs' own role; migration 0024 `ledger_check_runs` and `hola_jobs`; docs/operations/ledger-check.md) and sync replay re-checking each sale line's product and batch (`saleLineIssues` in `decideSale`; dated facts at the time of the sale, the rest at replay; any issue, an unknown product or batch included, gives review_required, never rejected; spec 09 "As built")
   - [ ] Follow-ups from the Step 2.4 PR A security review: (1) Step 2.5: guard batch status changes with a transition trigger (Recalled never goes straight back to Available); (2) a later migration: check no movement predates 0023 (`posting_id is null`) on every database, then `VALIDATE CONSTRAINT` inventory_movements_posted and inventory_movements_reversal_linked; (3) Phase 4: audit refused high-risk attempts (an adjustment or reversal refused for permission or stock), not only the ones that post; (4) sync replay (Phase 4/5): post one sync event per transaction, audit after posting, and answer `posting_retry` by retrying the event; a refusal from post_stock aborts the transaction, so record the event's rejected or review_required outcome in a savepoint or a fresh transaction (never leave it undecided); build a replayed sale's lines only from the stored event payload, or compare a lines hash recorded on the event (second review N1); (5) a later migration: reverse_stock_posting refuses a sale posting in the database too, not only in the API (second review N2)
+  - [ ] Follow-ups from the Step 2.4 PR B reviews:
+    - Step 4.1: an online restricted sale must not land in review just because sync replay judges every sale as offline. Either online sales never use the sync path, or the event records that it was made online with the professional approval reference, and replay checks it (compliance M2).
+    - Phase 5 review queue: a review item with a prescription or controlled line is resolved only by a holder of a verified, unexpired credential at that premises. Once any restricted flow exists, replay checks the approver's credential at that premises at the time of the sale (compliance M3).
+    - Phase 5: AC-21 needs the sale event to carry the age of the counter's cached rule and authorization (a new event schema version).
+    - Sync replay cost (security M3): load line facts only for new events (the store decides inside its claim transaction, so this changes the store's contract); consider loading facts once per batch; decide a maximum number of lines per sale event (a schema-version decision).
+    - Sync reasons in Kiswahili too: reason codes with parameters, rendered in both languages (compliance L4).
+    - When the premises cannot be loaded, still run the line checks that do not need its category (security L5).
+    - Step 2.5: keep a dated batch status history, so replay can judge whether a batch was sellable at the sale (compliance L2).
+    - `stockBuckets` (counter and FEFO) treats a batch as expired from 00:00 UTC on its expiry day; sync replay now uses the start of the expiry day in Dar es Salaam, as credentials do. Align `stockBuckets` once the superintendent pharmacist answers the question below (both reviews).
+  - [ ] Ask the superintendent pharmacist (Step 2.4 PR B, compliance review): (1) a prescription or controlled medicine sold offline with no approved policy has already left the premises: what must the reviewer do (record, contact the patient, report), and must it be a pharmacist with a verified credential at that premises? (2) Will there be any approved offline flow for prescription medicines (§11.3), and with what maximum cache or authorization age (AC-21)? (3) Is a batch unsellable from the start of its expiry day in Dar es Salaam, or only after that day? (4) At an ADDO, a line permitted when sold but not under a newer rule version is accepted (historic sales keep their version): confirm. (5) When a recall reaches a batch already sold offline, is customer follow-up required, and who triggers it?
   - [ ] Before the pilot: show the last ledger check run on the Owner's back-office home, and flag it when there has been no run for over 26 hours (decided 14 Dec 2026)
 - [ ] Inventory screen with Physical / Available / Reserved / Quarantined / Expired columns **[Make Prompt 8]** (AC-07)
+- [ ] Step 2.5 (owner's review of PR #37, 14 Dec 2026): opening stock is a way to add stock at any time with no reason. Allow it only before a premises first starts selling (or once per batch and location), enforced in `post_stock`, with a test
 
 ## Phase 3 — Procurement & transfers (18 Jan – 5 Feb 2027)
 
@@ -171,6 +182,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Goods receipt with several batches per line, GTIN scan, invoice quantity/price check **[Make Prompt 7]** (AC-10)
 - [ ] Transfers with all 7 states, scan-to-verify dispatch and receipt, discrepancy resolution **[Make Prompt 9 §2]** (AC-11, AC-12, AC-13)
 - [ ] Recall: block → locate across premises → quarantine/return → disposal evidence **[Make Prompt 9 §5]** (AC-15); cold-chain excursions (AC-16)
+- [ ] A `purchase_receipt` posting must name its goods receipt document, enforced in `post_stock` (owner's review of PR #37, 14 Dec 2026)
 
 ## Phase 4 — POS & dispensing, online (8 Feb – 26 Feb 2027, after Phase 3)
 
@@ -186,6 +198,8 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
 - [ ] Split tender: cash plus typed mobile-money references that stay Unverified; manager marks a tender manually reconciled with a reason; shift totals keep them apart (AC-25) **[Make Prompt 9 §1]**
 - [ ] Shifts: opening float, close and count, variance review
+- [ ] Step 4.1 (owner's review of PR #37, 14 Dec 2026): `post_stock` still accepts an online `sale`, and `reverse_stock_posting` reverses a sale; only the TypeScript refuses both. Make the database require a recorded sale for any sale posting, and refuse reversing one (a void or a return corrects a sale). Covers the Step 2.4 PR A second review N2
+- [ ] Phase 4 (owner's review of PR #37, 14 Dec 2026): the stock check in `post_stock` counts `on_hand` only; include `reserved` once reservations exist
 
 ## Phase 5 — Offline POS & sync (1 Mar – 31 Mar 2027) · Gate G3
 
@@ -206,6 +220,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Migration dry run per pilot branch; SOPs (including broken-terminal recovery and manual mobile-money reconciliation) and training in Kiswahili
 - [ ] Fiscal arrangement in place for pilot counters (EFD per ADR 0007, unless replaced)
 - [ ] PDPC data-controller registration done, by 30 Apr 2027 (ADR 0010)
+- [ ] Run migrations in production as a dedicated non-superuser owner role, so the SECURITY DEFINER functions (`post_stock`, `reverse_stock_posting`, the balance trigger, `ledger_check_organizations`) never run as a superuser (owner's review of PR #37, 14 Dec 2026)
 
 ## Release 2 — after pilot go-live (17 May – 3 Sep 2027)
 

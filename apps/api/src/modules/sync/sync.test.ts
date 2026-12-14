@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { uuidv7, type Premises } from '@hola/domain'
+import type { SaleLineFacts } from '@hola/rules'
 import { buildApp } from '../../app.ts'
 import { inMemorySyncStore } from './store.ts'
 import type { Caller } from './routes.ts'
@@ -23,7 +24,21 @@ const premises: Premises = {
   sellingEnabled: true,
 }
 
-function setup(overrides: Partial<Premises> = {}, picRole: 'Superintendent / PIC' | 'Cashier' = 'Superintendent / PIC') {
+/** The line's product and batch as the server knows them: Active, stocked here, rule version 1 in force, STRIP of 10. */
+const goodFacts = (): SaleLineFacts => ({
+  product: {
+    lifecycle: 'Active',
+    inAssortment: true,
+    rangeAuthorizedVersion: null,
+    ruleVersions: [
+      { id: 'v1', productId: 'p1', version: 1, status: 'Approved', permittedCategories: ['Retail Pharmacy'], prescriptionRequired: false, controlled: false, effectiveFrom: '2026-01-01', effectiveTo: null },
+    ],
+    packs: [{ code: 'STRIP', factor: 10, retiredOn: null }],
+  },
+  batch: { productId: 'p1', status: 'Available', expiry: '2028-06-30' },
+})
+
+function setup(overrides: Partial<Premises> = {}, picRole: 'Superintendent / PIC' | 'Cashier' = 'Superintendent / PIC', lineFacts: (f: SaleLineFacts) => SaleLineFacts = (f) => f) {
   const caller: Caller = {
     organizationId: 'org',
     userId: U1,
@@ -38,6 +53,7 @@ function setup(overrides: Partial<Premises> = {}, picRole: 'Superintendent / PIC
       statusAtOccurredAt: 'Active',
       assignments: [{ role: userId === 'pic' ? picRole : 'Cashier', premisesId: MLG, effectiveFrom: '2026-01-01', effectiveTo: null }],
     }),
+    loadSaleLineFacts: async (_premisesId, lines) => lines.map(() => lineFacts(goodFacts())),
   }
   return buildApp({ sync: { store: inMemorySyncStore(), authenticate: async (h) => (h.authorization ? caller : null) } })
 }
@@ -93,6 +109,19 @@ describe('POST /v1/sync/events', () => {
     const res = (await post(setup({}, 'Cashier'), [sale(1)])).json()
     expect(res.results[0].outcome.status).toBe('review_required')
     expect(res.results[0].outcome.reasons.join()).toMatch(/pharmacist-in-charge/)
+  })
+
+  it('Step 2.4 PR B: a product suspended while the counter was offline sends the sale to review, never rejected', async () => {
+    const res = (await post(setup({}, 'Superintendent / PIC', (f) => ({ ...f, product: { ...f.product!, lifecycle: 'Suspended' } })), [sale(1)])).json()
+    expect(res.results[0].outcome).toEqual({ status: 'review_required', reasons: ['Line 1: The product is Suspended in the catalogue now'] })
+  })
+
+  it('Step 2.4 PR B, AC-07: a batch recalled since the sale, or a product the server does not know, sends it to review', async () => {
+    const recalled = (await post(setup({}, 'Superintendent / PIC', (f) => ({ ...f, batch: { ...f.batch!, status: 'Recalled' } })), [sale(1)])).json()
+    expect(recalled.results[0].outcome).toEqual({ status: 'review_required', reasons: ['Line 1: The batch is Recalled now'] })
+    const unknown = (await post(setup({}, 'Superintendent / PIC', () => ({ product: undefined, batch: undefined })), [sale(1)])).json()
+    expect(unknown.results[0].outcome.status).toBe('review_required')
+    expect(unknown.results[0].outcome.reasons).toEqual(expect.arrayContaining(["Line 1: The product is not in this organization's catalogue", 'Line 1: The batch is not known in this organization']))
   })
 
   it('rejects malformed events and events from another terminal', async () => {

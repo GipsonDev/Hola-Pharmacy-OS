@@ -1,7 +1,8 @@
 /**
  * Offline sync against a real Postgres (Phase 1 Step 1.3): a signed-in user AND an enrolled
  * terminal post events; the API runs as the non-superuser API role.
- * Covers AC-01, AC-02, AC-18, AC-23, the actor rule and the owner's conditions a–c.
+ * Covers AC-01, AC-02, AC-18, AC-23, the actor rule and the owner's conditions a–c, and (Step 2.4 PR B) each
+ * line's product and batch re-checked at replay.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -44,7 +45,7 @@ const appInstance = () =>
   })
 const { call, session, enrolledTerminal } = client(() => app, ORIGIN)
 
-const sale = (o: { terminalId: string; sequence: number; actor?: string | undefined; premisesId?: string | undefined; eventId?: string; occurredAt?: Date }) => ({
+const sale = (o: { terminalId: string; sequence: number; actor?: string | undefined; premisesId?: string | undefined; eventId?: string; occurredAt?: Date; productId?: string; batchId?: string }) => ({
   type: 'sale.committed',
   schemaVersion: 1,
   eventId: o.eventId ?? uuidv7(),
@@ -54,7 +55,7 @@ const sale = (o: { terminalId: string; sequence: number; actor?: string | undefi
   registerShiftId: 'shift-1',
   actorUserId: o.actor ?? ids.user_cash_a1,
   occurredAt: (o.occurredAt ?? new Date(Date.now() - 60_000)).toISOString(),
-  lines: [{ productId: 'p1', batchId: 'b1', packCode: 'STRIP', packQuantity: 2, baseUnits: 20, unitPrice: 3000, ruleVersion: 1 }],
+  lines: [{ productId: o.productId ?? ids.product!, batchId: o.batchId ?? ids.batch!, packCode: 'STRIP', packQuantity: 2, baseUnits: 20, unitPrice: 3000, ruleVersion: 1 }],
   discount: 0,
   discountReason: null,
   total: 6000,
@@ -69,6 +70,33 @@ const sync = async (jar: Jar, token: string, events: object[], on?: ReturnType<t
 
 let cashier: Jar
 let manager: Jar
+
+/**
+ * An Active product of organization A with Tablet and Strip (10) packs, an approved rule version 1 for retail
+ * pharmacies in force from today (an approval never takes effect in the past), stocked at a1 and a2, and one batch. Made by the database owner (fictional
+ * demo data); the catalogue's own tests cover how the API makes these.
+ */
+async function product(): Promise<{ product: string; batch: string }> {
+  const org = ids.org_a!
+  const pic = ids.user_pic_a1!
+  const [p] = await owner`insert into master_products (organization_id, generic_name, base_unit, lifecycle, reviewed_by, reviewed_at, approved_by, approved_at)
+    values (${org}, ${'Demo paracetamol 500 mg ' + randomBytes(2).toString('hex')}, 'tablet', 'Active', ${pic}, now(), ${pic}, now()) returning id`
+  const code = randomBytes(3).toString('hex')
+  await owner`insert into product_packs (organization_id, product_id, code, label, factor, internal_code)
+    select ${org}, id, k.code, k.label, k.factor, 'P' || lpad(product_number::text, 6, '0') || '-' || k.code
+    from master_products, (values ('TAB', 'Tablet', 1), ('STRIP', 'Strip', 10)) as k(code, label, factor) where id = ${p!.id}`
+  const [v] = await owner`insert into regulatory_rule_versions (organization_id, product_id, permitted_categories, prescription_required,
+      source_reference, source_authority, source_checked_on, effective_from, created_by)
+    values (${org}, ${p!.id}, '{"Retail Pharmacy"}'::premises_category[], false, 'Fictional demo — pharmacist to confirm', 'Fictional authority (demo)',
+      app_business_day(), app_business_day(), ${pic}) returning id`
+  await owner`update regulatory_rule_versions set status = 'Pending review', submitted_by = ${pic} where id = ${v!.id}`
+  await owner`update regulatory_rule_versions set status = 'Approved', approved_by = ${pic} where id = ${v!.id}`
+  for (const prem of [ids.prem_a1!, ids.prem_a2!]) {
+    await owner`insert into premises_assortments (organization_id, premises_id, product_id, created_by) values (${org}, ${prem}, ${p!.id}, ${ids.user_owner_a!})`
+  }
+  const [b] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry) values (${org}, ${p!.id}, ${'SYNC-' + code}, '2028-06-30') returning id`
+  return { product: p!.id as string, batch: b!.id as string }
+}
 
 beforeAll(async () => {
   await ensureApiLoginRole(owner, apiUrl.toString())
@@ -121,6 +149,10 @@ beforeAll(async () => {
   await owner`insert into user_status_changes (organization_id, user_id, status, changed_at)
     values (${ids.org_a!}, ${ids.user_susp_before!}, 'Suspended', ${new Date(Date.now() - 2 * DAY).toISOString()}::timestamptz)`
   await owner`update users set status = 'Suspended' where id = ${ids.user_susp_after!}` // suspended now, after the sales below
+
+  // What the sales sell (Step 2.4 PR B: replay re-checks each line). Fictional demo data.
+  const stocked = await product()
+  Object.assign(ids, { product: stocked.product, batch: stocked.batch })
 
   const identity = app.identity!
   for (const k of ['owner_a', 'cash_a1']) {
@@ -234,12 +266,19 @@ describe('the actor rule (decided 3 Dec 2026)', () => {
 
   it('reviews a sale made while the actor was suspended; a later suspension has no effect', async () => {
     const t = await fresh()
-    // These sales happened yesterday: the terminal must have been enrolled before that (test fixture).
+    // These sales happened just after midnight today in Dar es Salaam: after susp_before's suspension two days
+    // ago, before susp_after's (at setup), and once the product's rule version had taken effect (today). The
+    // terminal must have been enrolled before that (test fixture).
     await owner`update terminals set enrolled_at = now() - interval '30 days' where id = ${t.terminalId}`
-    const yesterday = new Date(Date.now() - DAY)
+    const [{ day }] = (await owner`select app_business_day()::text as day`) as unknown as [{ day: string }]
+    // ... and always before susp_after's recorded suspension, even if setup ran just after midnight (review L6).
+    const [{ ms }] = (await owner`select (extract(epoch from max(changed_at)) * 1000)::bigint::text as ms from user_status_changes
+      where user_id = ${ids.user_susp_after!} and status = 'Suspended'`) as unknown as [{ ms: string | null }]
+    expect(ms).not.toBeNull() // the fixture records susp_after's suspension
+    const earlyToday = new Date(Math.min(Date.parse(`${day}T00:01:00+03:00`), Number(ms) - 60_000))
     const [whileSuspended, beforeSuspension] = await sync(cashier, t.token, [
-      sale({ terminalId: t.terminalId, sequence: 1, actor: ids.user_susp_before, occurredAt: yesterday }),
-      sale({ terminalId: t.terminalId, sequence: 2, actor: ids.user_susp_after, occurredAt: yesterday }),
+      sale({ terminalId: t.terminalId, sequence: 1, actor: ids.user_susp_before, occurredAt: earlyToday }),
+      sale({ terminalId: t.terminalId, sequence: 2, actor: ids.user_susp_after, occurredAt: earlyToday }),
     ])
     expect(whileSuspended!.outcome.status).toBe('review_required')
     expect(beforeSuspension!.outcome.status).toBe('accepted')
@@ -310,5 +349,34 @@ describe('review of Step 1.3: what the server trusts from the event', () => {
     // …but going back more than the 5-minute tolerance is reviewed.
     const [b] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 3, occurredAt: new Date(Date.now() - 20 * 60_000) })])
     expect(b!.outcome.reasons).toContain(OCCURRED_OUT_OF_ORDER)
+  })
+})
+
+describe('Step 2.4 PR B: each line\'s product and batch are re-checked at replay', () => {
+  it('a product suspended while the counter was offline sends the sale to review, never rejected; the sale is kept', async () => {
+    const t = await fresh()
+    const own = await product()
+    await owner`update master_products set lifecycle = 'Suspended', suspended_by = ${ids.user_pic_a1!}, suspended_at = now(), suspended_as = 'Pharmacist' where id = ${own.product}`
+    const event = sale({ terminalId: t.terminalId, sequence: 1, productId: own.product, batchId: own.batch })
+    const [r] = await sync(cashier, t.token, [event])
+    expect(r!.outcome).toEqual({ status: 'review_required', reasons: ['Line 1: The product is Suspended in the catalogue now'] })
+    const [stored] = await withTenant(api, ids.org_a!, (tx) => tx`select status from offline_sync_events where event_id = ${event.eventId}`)
+    expect(stored!.status).toBe('review_required')
+  })
+
+  it('AC-07: a batch recalled since the sale sends it to review', async () => {
+    const t = await fresh()
+    const own = await product()
+    await owner`update stock_batches set status = 'Recalled' where id = ${own.batch}`
+    const [r] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 1, productId: own.product, batchId: own.batch })])
+    expect(r!.outcome).toEqual({ status: 'review_required', reasons: ['Line 1: The batch is Recalled now'] })
+  })
+
+  it('AC-01: another organization\'s product is unknown here, and the sale goes to review', async () => {
+    const t = await fresh()
+    const [other] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${ids.org_b!}, 'Demo other org product', 'tablet') returning id`
+    const [r] = await sync(cashier, t.token, [sale({ terminalId: t.terminalId, sequence: 1, productId: other!.id })])
+    expect(r!.outcome.status).toBe('review_required')
+    expect(r!.outcome.reasons).toEqual(expect.arrayContaining(["Line 1: The product is not in this organization's catalogue", 'Line 1: The batch is of another product']))
   })
 })
