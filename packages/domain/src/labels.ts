@@ -243,6 +243,30 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     en: 'Opening stock is posted once per batch and location, and never at a premises after its first sale',
     sw: 'Akiba ya kuanzia huingizwa mara moja kwa kila bechi na mahali, na kamwe si katika tawi baada ya mauzo yake ya kwanza',
   },
+  // Stock counts (Phase 2 Step 2.5 PR B).
+  count_not_found: { en: 'Count not found', sw: 'Hesabu haikupatikana' },
+  count_already_open: {
+    en: 'A count is already open at this location. Finish or cancel it first',
+    sw: 'Hesabu tayari iko wazi mahali hapa. Imalize au ifute kwanza',
+  },
+  count_not_open: { en: 'This count is no longer open', sw: 'Hesabu hii haiko wazi tena' },
+  count_not_submitted: { en: 'This count is not waiting for a decision', sw: 'Hesabu hii haisubiri uamuzi' },
+  count_needs_recount: {
+    en: 'A sale made before a line was counted reached the server after it. Reject this count and count again',
+    sw: 'Mauzo yaliyofanyika kabla mstari haujahesabiwa yalifika kwenye seva baadaye. Kataa hesabu hii na uhesabu tena',
+  },
+  count_needs_pharmacist: {
+    en: 'A variance at a quarantine location or on a blocked batch is approved only by the pharmacist in charge',
+    sw: 'Tofauti katika eneo la karantini au kwenye bechi iliyozuiwa huidhinishwa na mfamasia msimamizi pekee',
+  },
+  count_too_large: {
+    en: 'A count sheet has at most 500 lines. Count this location in smaller parts',
+    sw: 'Karatasi ya hesabu ina mistari 500 zaidi. Hesabu mahali hapa kwa sehemu ndogo',
+  },
+  count_incomplete: {
+    en: 'Count every line before submitting the sheet (zero if none is there)',
+    sw: 'Hesabu kila mstari kabla ya kuwasilisha karatasi (sifuri kama hakuna kitu)',
+  },
   posting_kind_not_allowed: {
     en: 'A sale is posted only by the sale itself, never as a stock document',
     sw: 'Mauzo huingizwa na mauzo yenyewe tu, si kama hati ya akiba',

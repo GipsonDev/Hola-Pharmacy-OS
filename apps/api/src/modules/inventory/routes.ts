@@ -4,6 +4,7 @@ import { errorMessage, preferredLang } from '@hola/domain'
 import { isCalendarDay } from '@hola/rules'
 import { callerOf } from '../identity/caller.ts'
 import { batchDetail, changeBatchStatus, createBatch } from './batches.ts'
+import { approveCount, cancelCount, getCount, listCounts, openCount, recordCountLine, rejectCount, submitCount } from './counts.ts'
 import { InventoryError, postStock, reverseStock, type InventoryDeps } from './posting.ts'
 import { premisesInventory } from './stock.ts'
 
@@ -30,6 +31,13 @@ const statusChange = z
 const POSTABLE_HERE = new Set(['opening_stock', 'adjustment', 'quarantine', 'release'])
 const posting = z.object({ idempotencyKey: z.string().min(1).max(200), documentId: z.string().min(1).max(200), document: z.object({ kind: z.string() }).passthrough() }).strict()
 const reversal = z.object({ idempotencyKey: z.string().min(1).max(200), reason: z.string().max(400) }).strict()
+const newCount = z.object({ idempotencyKey: z.string().min(1).max(200), locationId: uuid }).strict()
+// Any number gets through so the service can say why 1.5 or -1 is refused (countedQuantityProblem).
+const countLine = z.object({ batchId: uuid, countedQty: z.number() }).strict()
+const decision = z.object({ reason: z.string().trim().min(3).max(200) }).strict()
+const empty = z.object({}).strict()
+// A reason is required by the database when the count has a variance.
+const approval = z.object({ reason: z.string().max(400).nullable().optional() }).strict()
 
 export function inventoryRoutes(deps: InventoryDeps): FastifyPluginAsync {
   return async (app) => {
@@ -76,5 +84,21 @@ export function inventoryRoutes(deps: InventoryDeps): FastifyPluginAsync {
       }),
     )
     app.post('/postings/:id/reverse', handle(reversal, (c, b, id) => reverseStock(deps, c, { ...b, postingId: id }), 'posting_not_found'))
+
+    // Stock counts (Step 2.5 PR B).
+    app.post(
+      '/counts',
+      handle(newCount, async (c, b) => {
+        const r = await openCount(deps, c, b)
+        return { status: r.replayed ? 200 : 201, body: r.count }
+      }),
+    )
+    app.get('/counts/:id', handle(null, (c, _b, id) => getCount(deps, c, id), 'count_not_found'))
+    app.get('/premises/:id/counts', handle(null, (c, _b, id) => listCounts(deps, c, id), 'premises_not_found'))
+    app.post('/counts/:id/lines', handle(countLine, (c, b, id) => recordCountLine(deps, c, id, b), 'count_not_found'))
+    app.post('/counts/:id/submit', handle(empty, (c, _b, id) => submitCount(deps, c, id), 'count_not_found'))
+    app.post('/counts/:id/approve', handle(approval, (c, b, id) => approveCount(deps, c, id, b), 'count_not_found'))
+    app.post('/counts/:id/reject', handle(decision, (c, b, id) => rejectCount(deps, c, id, b), 'count_not_found'))
+    app.post('/counts/:id/cancel', handle(decision, (c, b, id) => cancelCount(deps, c, id, b), 'count_not_found'))
   }
 }
