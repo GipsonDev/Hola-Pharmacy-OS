@@ -236,7 +236,7 @@ export const stockPostings = pgTable('stock_postings', {
   organizationId: uuid('organization_id').notNull(),
   idempotencyKey: text('idempotency_key').notNull(),
   documentType: text('document_type')
-    .$type<'opening_stock' | 'purchase_receipt' | 'adjustment' | 'quarantine' | 'release' | 'sale' | 'reversal'>()
+    .$type<'opening_stock' | 'purchase_receipt' | 'adjustment' | 'quarantine' | 'release' | 'sale' | 'reversal' | 'stock_count'>()
     .notNull(),
   documentId: text('document_id').notNull(),
   reason: text('reason'),
@@ -279,6 +279,50 @@ export const stockBalances = pgTable(
   },
   (t) => [primaryKey({ columns: [t.locationId, t.batchId] })],
 )
+
+// 0026: a count sheet per location (one open at a time); changed only through the count functions
+export const stockCounts = pgTable('stock_counts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  premisesId: uuid('premises_id').notNull(),
+  locationId: uuid('location_id').notNull(),
+  status: text('status').$type<'Open' | 'Submitted' | 'Approved' | 'Rejected' | 'Cancelled'>().notNull(),
+  openKey: text('open_key').notNull(),
+  openedBy: uuid('opened_by').notNull(),
+  openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+  submittedBy: uuid('submitted_by'),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }),
+  decidedBy: uuid('decided_by'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  decisionReason: text('decision_reason'),
+  postingId: uuid('posting_id'),
+})
+
+// 0026: one batch on a count sheet: expected (when opened; never shown to the counter), counted, balance at count
+export const stockCountLines = pgTable('stock_count_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  countId: uuid('count_id').notNull(),
+  batchId: uuid('batch_id').notNull(),
+  expectedQty: integer('expected_qty'),
+  countedQty: integer('counted_qty'),
+  countedBy: uuid('counted_by'),
+  countedAt: timestamp('counted_at', { withTimezone: true }),
+  balanceAtCount: integer('balance_at_count'),
+  movedSinceOpen: boolean('moved_since_open'),
+})
+
+// 0026: every figure entered on a count sheet, kept for good (a recount never erases who counted first)
+export const stockCountEntries = pgTable('stock_count_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  countId: uuid('count_id').notNull(),
+  batchId: uuid('batch_id').notNull(),
+  countedQty: integer('counted_qty').notNull(),
+  countedBy: uuid('counted_by').notNull(),
+  countedAt: timestamp('counted_at', { withTimezone: true }).notNull(),
+  balanceAtCount: integer('balance_at_count').notNull(),
+})
 
 // 0024: each nightly check of one organization's ledger (drift and negative balances); never changed or deleted
 export const ledgerCheckRuns = pgTable('ledger_check_runs', {
