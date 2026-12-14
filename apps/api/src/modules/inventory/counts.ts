@@ -63,10 +63,11 @@ const ts = (v: unknown) => (v as string | null) ?? null
 
 /**
  * The locations whose quantities are hidden from the caller: every location with an undecided count, from everyone
- * who took part in it or could count there, except an approver at that premises who took no part (reviews of PR B).
+ * who took part in it or could count there; once it is submitted, an approver at that premises who took no part sees
+ * them (reviews of PR B).
  */
 export async function locationsHiddenFrom(t: TransactionSql, access: StaffAccess): Promise<Set<string>> {
-  const rows = await t`select c.location_id, c.premises_id, c.opened_by, c.submitted_by,
+  const rows = await t`select c.location_id, c.premises_id, c.status, c.opened_by, c.submitted_by,
       coalesce((select array_agg(distinct e.counted_by) from stock_count_entries e where e.count_id = c.id), '{}') as counted_by
     from stock_counts c where c.status in ('Open', 'Submitted')`
   const hidden = new Set<string>()
@@ -74,7 +75,9 @@ export async function locationsHiddenFrom(t: TransactionSql, access: StaffAccess
     const count = { openedBy: r.opened_by as string, submittedBy: (r.submitted_by as string | null) ?? null, countedBy: (r.counted_by as string[]) ?? [] }
     const tookPart = access.userId === count.openedBy || access.userId === count.submittedBy || count.countedBy.includes(access.userId)
     const reviewer = canApproveCount(access, r.premises_id as string, count)
-    if (tookPart || (canCountAt(access, r.premises_id as string) && !reviewer)) hidden.add(r.location_id as string)
+    // While the sheet is Open anyone who could still count there is blind, approvers included (re-review M-D).
+    const stillCounting = r.status === 'Open' || !reviewer
+    if (tookPart || (canCountAt(access, r.premises_id as string) && stillCounting)) hidden.add(r.location_id as string)
   }
   return hidden
 }
@@ -290,7 +293,9 @@ export async function approveCount(deps: InventoryDeps, c: Caller, id: string, i
     try {
       ;[r] = await t`select posting_id, replayed from approve_stock_count(${before.id}, ${c.userId}, ${reason})`
     } catch (e) {
-      if ((e as { code?: string }).code === 'HLV01') throw new InventoryError(400, 'reason_required')
+      const err = e as { code?: string; message?: string }
+      if (err.code === 'HLV01' && /needs a reason/.test(err.message ?? '')) throw new InventoryError(400, 'reason_required')
+      if (err.code === 'HLA01') throw new InventoryError(403, 'count_needs_pharmacist')
       refused(e, 'count_not_submitted')
     }
     const after = await loadCount(t, c, before.id)

@@ -311,3 +311,82 @@ describe('AC-14: approval by a second person, then the variances are posted', ()
     expect(await statusOf(count_id)).toBe('Cancelled')
   })
 })
+
+/** Waits until some session is blocked by the session `pid`. */
+async function blockedBy(pid: number) {
+  for (let i = 0; i < 150; i++) {
+    const [w] = await owner`select count(*)::int as n from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`
+    if (w!.n > 0) return
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  throw new Error('the other session never waited on the lock')
+}
+
+/** Runs `work` in a tenant transaction and holds it open until released; resolves `started` with its pid once the work is done. */
+function held(work: (t: postgres.TransactionSql) => Promise<unknown>) {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  let started: (pid: number) => void = () => {}
+  const pid = new Promise<number>((r) => (started = r))
+  const done = asA(async (t) => {
+    await work(t)
+    const [me] = await t`select pg_backend_pid() as pid`
+    started(me!.pid as number)
+    await gate
+  })
+  return { pid, release, done }
+}
+
+describe('AC-14: counts under concurrency (security re-review of PR B)', () => {
+  it('a late-synced sale still in flight when approval starts is waited for, then means a recount (M-A)', async () => {
+    const a = await batch()
+    const loc = await location({ [a]: 10 })
+    const { count_id } = await open(loc)
+    const soldAt = new Date(Date.now() - 1000).toISOString()
+    await count(count_id, a, 8)
+    await submit(count_id)
+    const [term] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by) values (${ids.org!}, ${ids.prem1!}, ${'R' + randomUUID().slice(0, 4)}, 'Counter', ${ids.gm1!}) returning id`
+    const event = randomUUID()
+    await owner`insert into offline_sync_events (event_id, organization_id, terminal_id, sequence, schema_version, event_type, payload, status, outcome,
+        premises_id, actor_user_id, occurred_at, synced_by_user_id)
+      values (${event}, ${ids.org!}, ${term!.id}, 1, 1, 'sale.committed', '{}'::jsonb, 'pending', '{}'::jsonb, ${ids.prem1!}, ${ids.io1!}, ${soldAt}, ${ids.io1!})`
+    // The sync has posted the sale but not committed when the approval starts.
+    const sync = held((t) => t`select * from post_stock(${event}, 'sale', 'SALE-OFFLINE', ${ids.io1!}, null, ${soldAt}, true, ${t.json([{ movement_type: 'sale', location_id: loc, batch_id: a, quantity: -2 }])})`)
+    const holder = await sync.pid
+    const approval = approve(count_id, 'gm1')
+    await blockedBy(holder)
+    sync.release()
+    await sync.done
+    await expect(approval).rejects.toEqual(err('HLC02'))
+    expect(await onHand(a, loc)).toBe(8)
+    expect(await statusOf(count_id)).toBe('Submitted')
+  })
+
+  it('a line counted while a sale is in flight waits for it, so its balance has the sale (M-B)', async () => {
+    const a = await batch()
+    const loc = await location({ [a]: 10 })
+    const { count_id } = await open(loc)
+    const sale = held((t) => t`select * from post_stock(${randomUUID()}, 'sale', 'SALE', ${ids.gm1!}, null, null, false, ${t.json([{ movement_type: 'sale', location_id: loc, batch_id: a, quantity: -2 }])})`)
+    const holder = await sale.pid
+    const counting = count(count_id, a, 8) // the shelf already shows the sale
+    await blockedBy(holder)
+    sale.release()
+    await sale.done
+    await counting
+    expect((await lines(count_id))[0]).toMatchObject({ balance_at_count: 8, counted_qty: 8, moved_since_open: true })
+    await submit(count_id)
+    expect((await approve(count_id, 'gm1', null)).posting_id).toBeNull() // no variance: nothing posted, no reason needed
+    expect(await onHand(a, loc)).toBe(8)
+    expect(await submit(count_id)).toEqual([{ replayed: true }]) // a repeat of the submit, after the decision, is answered
+  })
+
+  it('the stock_count: key prefix is the approval\'s: no posting or reversal can take it (L-A)', async () => {
+    const a = await batch()
+    const loc = await location()
+    const key = 'stock_count:' + randomUUID()
+    await expect(asA((t) => t`select * from post_stock(${key}, 'purchase_receipt', 'GRN', ${ids.gm1!}, null, null, false, ${t.json([{ movement_type: 'purchase_receipt', location_id: loc, batch_id: a, quantity: 1 }])})`))
+      .rejects.toEqual(err('HLV01'))
+    const [r] = await receive(a, 1, loc)
+    await expect(asA((t) => t`select * from reverse_stock_posting(${key}, ${r!.posting_id}, ${ids.gm1!}, 'Wrong receipt')`)).rejects.toEqual(err('HLV01'))
+  })
+})

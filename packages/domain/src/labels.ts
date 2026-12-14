@@ -255,6 +255,10 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     en: 'A sale made before a line was counted reached the server after it. Reject this count and count again',
     sw: 'Mauzo yaliyofanyika kabla mstari haujahesabiwa yalifika kwenye seva baadaye. Kataa hesabu hii na uhesabu tena',
   },
+  count_needs_pharmacist: {
+    en: 'A variance at a quarantine location or on a blocked batch is approved only by the pharmacist in charge',
+    sw: 'Tofauti katika eneo la karantini au kwenye bechi iliyozuiwa huidhinishwa na mfamasia msimamizi pekee',
+  },
   count_too_large: {
     en: 'A count sheet has at most 500 lines. Count this location in smaller parts',
     sw: 'Karatasi ya hesabu ina mistari 500 zaidi. Hesabu mahali hapa kwa sehemu ndogo',

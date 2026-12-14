@@ -119,12 +119,21 @@ describe('AC-14: a blind count, enforced in the API', () => {
     const here = inventory.rows.filter((r) => r.location.id === location)
     expect(here.length).toBeGreaterThan(0)
     expect(here.every((r) => r.hiddenForCount && r.onHand === null)).toBe(true)
-    // Another counter at that premises is hidden too, before entering a figure (security M3); an approver who
-    // takes no part still sees the quantities.
+    // Another counter at that premises is hidden too, before entering a figure (security M3); so is an approver
+    // who could still count there while the sheet is open (re-review M-D) ...
     const io2View = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.io2! })).json() as { rows: Array<{ location: { id: string }; hiddenForCount: boolean }> }
     expect(io2View.rows.filter((r) => r.location.id === location).every((r) => r.hiddenForCount)).toBe(true)
-    const gmView = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.gm! })).json() as { rows: Array<{ location: { id: string }; onHand: number | null }> }
-    expect(gmView.rows.filter((r) => r.location.id === location).map((r) => r.onHand).sort()).toEqual([20, 5].sort())
+    type View = { rows: Array<{ location: { id: string }; onHand: number | null; hiddenForCount: boolean }> }
+    const gmOpen = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.gm! })).json() as View
+    expect(gmOpen.rows.filter((r) => r.location.id === location).every((r) => r.hiddenForCount && r.onHand === null)).toBe(true)
+    // ... and sees the quantities once it is submitted, having taken no part.
+    for (const b of batches) await count('io', sheet.id, b, 1)
+    expect((await act('io', sheet.id, 'submit')).statusCode).toBe(200)
+    const gmSubmitted = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.gm! })).json() as View
+    expect(gmSubmitted.rows.filter((r) => r.location.id === location).map((r) => r.onHand).sort()).toEqual([20, 5].sort())
+    const ioSubmitted = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.io! })).json() as View
+    expect(ioSubmitted.rows.filter((r) => r.location.id === location).every((r) => r.hiddenForCount)).toBe(true)
+    await act('gm', sheet.id, 'reject', { reason: 'Test sheet only' })
   })
 
   it('a cancelled sheet stays blind to everyone; a rejected one to whoever took part (reviews of PR B)', async () => {

@@ -247,7 +247,13 @@ begin
      and (select count(*) from public.stock_count_lines l where l.count_id = c.id) >= 500 then
     raise exception 'A sheet has at most 500 lines' using errcode = 'HLV01';
   end if;
-  select coalesce((select b.on_hand from public.stock_balances b where b.location_id = c.location_id and b.batch_id = p_batch), 0) into balance;
+  -- Read the balance under a share lock: a posting in flight on it (stamped before this line, committed after)
+  -- commits first and is in the balance, so every movement not in it is posted after counted_at and the
+  -- late-sync check on approval sees it (security re-review M-B). The zero row makes a first posting wait too.
+  insert into public.stock_balances (organization_id, location_id, batch_id, on_hand)
+  values (org, c.location_id, p_batch, 0) on conflict (location_id, batch_id) do nothing;
+  select b.on_hand into balance from public.stock_balances b where b.location_id = c.location_id and b.batch_id = p_batch for share;
+  balance := coalesce(balance, 0);
   -- Moved: a movement posted since the sheet was opened, or a balance that is no longer what the sheet listed (a
   -- posting stamped before the sheet opened but committed after; security review M2).
   select exists (select 1 from public.inventory_movements m
@@ -342,6 +348,17 @@ begin
     raise exception 'The count is %, not submitted', c.status using errcode = 'HLC01';
   end if;
   perform public.stock_count_decider(c, p_actor);
+  -- Lock the count's batches, then its balances, in post_stock_core's order, before checking anything: a sync
+  -- still in flight on one of them commits first and is seen below, and a recall cannot land between the
+  -- pharmacist gate and the posting (security re-review M-A, L-B). post_stock_core's own locks are then no-ops.
+  perform 1 from public.stock_batches b
+  where b.id in (select l.batch_id from public.stock_count_lines l where l.count_id = c.id) order by b.id for share;
+  insert into public.stock_balances (organization_id, location_id, batch_id, on_hand)
+  select org, c.location_id, l.batch_id, 0 from public.stock_count_lines l where l.count_id = c.id order by l.batch_id
+  on conflict (location_id, batch_id) do nothing;
+  perform 1 from public.stock_balances b
+  where b.location_id = c.location_id and b.batch_id in (select l.batch_id from public.stock_count_lines l where l.count_id = c.id)
+  order by b.location_id, b.batch_id for update;
   -- A movement that happened before a line was counted but reached the server only after it (an offline sale synced
   -- late) is already in the count: posting the variance would take it twice. Recount (security review H3).
   if exists (select 1 from public.stock_count_lines l join public.inventory_movements m
@@ -798,6 +815,10 @@ begin
   if p_document_type = 'stock_count' then
     raise exception 'A count''s variances are posted only by approving the count' using errcode = 'HLV01';
   end if;
+  -- The key prefix is the approval's: a posting cannot take it and leave the count unapprovable (re-review L-A).
+  if p_idempotency_key like 'stock\_count:%' then
+    raise exception 'The idempotency key prefix stock_count: is reserved' using errcode = 'HLV01';
+  end if;
   return query select * from public.post_stock_core(p_idempotency_key, p_document_type, p_document_id, p_actor, p_reason,
     p_occurred_at, p_allow_negative, p_lines);
 end $$;
@@ -831,6 +852,9 @@ begin
   end if;
   if p_reason is null or length(btrim(p_reason)) not between 3 and 200 or length(p_reason) > 200 then
     raise exception 'A reversal needs a reason of 3 to 200 characters' using errcode = 'HLV01';
+  end if;
+  if p_idempotency_key like 'stock\_count:%' then
+    raise exception 'The idempotency key prefix stock_count: is reserved' using errcode = 'HLV01';
   end if;
   hash := encode(sha256(convert_to(jsonb_build_object(
     'reverses', p_posting_id, 'actor', p_actor, 'reason', p_reason)::text, 'UTF8')), 'hex');
