@@ -220,6 +220,29 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     sw: 'Uingizaji huu hauwezi kurudishwa: ni urejesho, au tayari umerudishwa',
   },
   posting_not_found: { en: 'Stock posting not found', sw: 'Uingizaji wa akiba haukupatikana' },
+  // Batches and stock documents (Phase 2 Step 2.5).
+  batch_not_found: { en: 'Batch not found', sw: 'Bechi haikupatikana' },
+  batch_number_invalid: {
+    en: 'Enter the batch number as printed: 1 to 40 characters, no spaces at the start or end',
+    sw: 'Weka namba ya bechi kama ilivyochapishwa: herufi 1 hadi 40, bila nafasi mwanzoni au mwishoni',
+  },
+  expiry_invalid: { en: 'Enter a real expiry date', sw: 'Weka tarehe halisi ya kuisha muda' },
+  batch_expiry_mismatch: {
+    en: 'This product already has a batch with this number and a different expiry. Check the pack',
+    sw: 'Bidhaa hii tayari ina bechi yenye namba hii na tarehe tofauti ya kuisha muda. Kagua pakiti',
+  },
+  batch_changed: {
+    en: 'This batch was changed by someone else. Check it again before you continue',
+    sw: 'Bechi hii imebadilishwa na mtu mwingine. Ikague tena kabla ya kuendelea',
+  },
+  batch_move_not_allowed: {
+    en: 'A batch cannot move to that status from its current status',
+    sw: 'Bechi haiwezi kuhamia hali hiyo kutoka hali yake ya sasa',
+  },
+  opening_stock_not_allowed: {
+    en: 'Opening stock is posted once per batch and location, and never at a premises after its first sale',
+    sw: 'Akiba ya kuanzia huingizwa mara moja kwa kila bechi na mahali, na kamwe si katika tawi baada ya mauzo yake ya kwanza',
+  },
   posting_kind_not_allowed: {
     en: 'A sale is posted only by the sale itself, never as a stock document',
     sw: 'Mauzo huingizwa na mauzo yenyewe tu, si kama hati ya akiba',

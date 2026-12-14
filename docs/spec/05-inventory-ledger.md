@@ -70,3 +70,35 @@
   - Each run is recorded in `ledger_check_runs` (append-only: ok, problems with counts, or failed).
   - Problems are logged as errors with counts only. The exit code is 0 for ok, 1 for problems, 2 for failed.
 - **Sync replay** re-checks each replayed sale line's product and batch (spec 09, "As built (Step 2.4 PR B)").
+
+## As built (Phase 2 Step 2.5 PR A, decided 14 Dec 2026, provisional until the superintendent pharmacist signs off)
+
+- **Batches:** a batch is a product's manufacturer batch number and expiry, organization-wide, with no cost until goods receipts (Phase 3).
+  - Created by an approver (Owner, General Manager, Superintendent / PIC) or an Inventory Officer.
+  - One batch per product and number: the same number and expiry again returns the batch; the same number with another expiry is refused (`batch_expiry_mismatch`).
+  - A batch's product, number and expiry never change, and a new batch starts Available (migration 0025).
+- **Batch status is organization-wide** and moves only as allowed (`batchMoveAllowed`, enforced by the database):
+  - Available → Quarantined, Suspended, Recalled or Damaged;
+  - Quarantined → Available, Recalled or Damaged;
+  - Suspended → Available or Recalled;
+  - Recalled and Damaged are final (the recall workflow, Phase 3, handles what follows).
+- **Who may change it** (`canChangeBatchStatus`):
+  - **Quarantine, suspend or damage:** whoever may hold stock at a premises holding the batch (an approver or Inventory Officer there), or the Owner.
+  - **Recall:** the Owner, or the Superintendent / PIC at a premises holding it.
+  - **Release or un-suspend:** the pharmacist in charge (Superintendent / PIC role there AND their own valid, verified Pharmacist credential recorded there) at **every** premises holding stock of it, or at some premises if none holds it. The database checks this too.
+  - To block stock at one premises only, move it to a quarantine location.
+  - Every change names who and why (3–200 characters), names the status the user saw (a stale form is refused), and is kept in `stock_batch_status_changes` with its time, so sync replay can later judge whether a batch was sellable when a sale happened.
+- **Releasing stock from a quarantine location** (a `release` posting) needs the pharmacist in charge at that premises with their own credential there (`canReleaseStock`); the role alone is not enough (non-negotiable 6).
+- **Opening stock** (owner's review of PR #37): once per batch and location, unless that posting was reversed, and never at a premises after its first sale. Enforced in `post_stock` after the balances are locked, so two at once cannot both pass (error `opening_stock_not_allowed`).
+- **Inventory** (`GET /v1/inventory/premises/:id`, any staff member who may view the premises): every balance by batch and location, with the five columns of V2.1 §12. Physical = Available + Reserved + Quarantined + Expired on every row (`locationBuckets`, AC-07):
+  - stock in a quarantine location is Quarantined;
+  - a blocked batch is Quarantined everywhere;
+  - an expired batch is Expired;
+  - a negative balance shows physical 0 (an exception to resolve, §7.4).
+- **Routes** (`/v1/inventory`):
+  - batches: create, read with history, change status;
+  - stock documents through the posting service: opening stock, adjustment, quarantine, release, and the reversal of a posting.
+
+  Receipts (Phase 3) and sales (Phase 4) are not posted here.
+- **Audit:** `inventory.batch_created`, `inventory.batch_status_changed` (with the premises holding it), `inventory.posted`, `inventory.reversed`.
+- **Known limit:** as for range entries (0022), the database takes the actor of a status change from the `status_changed_by` the change names; the API always sets it.

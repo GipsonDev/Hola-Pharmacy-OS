@@ -42,3 +42,26 @@ export async function saleProductFacts(
     }),
   )
 }
+
+/** How a product is named on screen, for other modules (inventory). Products this organization does not have are absent. */
+export async function productLabels(
+  t: TransactionSql,
+  productIds: ReadonlyArray<string>,
+): Promise<Map<string, { productNumber: number; genericName: string; strength: string | null; dosageForm: string | null; baseUnit: string; demo: boolean }>> {
+  const wanted = [...new Set(productIds)].filter((id) => UUID_PATTERN.test(id))
+  if (wanted.length === 0) return new Map()
+  const rows = await t`select id, product_number, generic_name, strength, dosage_form, base_unit, demo from master_products where id = any(${wanted}::uuid[])`
+  return new Map(
+    rows.map((r) => [
+      r.id as string,
+      {
+        productNumber: Number(r.product_number),
+        genericName: r.generic_name as string,
+        strength: (r.strength as string | null) ?? null,
+        dosageForm: (r.dosage_form as string | null) ?? null,
+        baseUnit: r.base_unit as string,
+        demo: r.demo === true || r.demo === 't',
+      },
+    ]),
+  )
+}

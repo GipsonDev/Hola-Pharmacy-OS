@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { UUID_PATTERN, type AppRole } from '@hola/domain'
-import { canPostStock, movementLines, postingProblems, type PlacedLine, type PostingFacts, type StockDocument } from '@hola/rules'
+import { canPostStock, canReleaseStock, movementLines, postingProblems, type PlacedLine, type PostingFacts, type StockDocument } from '@hola/rules'
 import { withTenant, type Sql, type TransactionSql } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
+import { credentialFactsOf } from '../credentials/service.ts'
 
 /**
  * The posting service (Phase 2 Step 2.4, spec §7.1): the ONLY code that writes the stock ledger. It checks a
@@ -97,7 +98,10 @@ function refused(e: unknown): never {
     case 'HLR01':
       throw new InventoryError(409, 'reversal_not_allowed')
     case 'HLT01':
+    case 'HLA01': // professional authority missing (migration 0025)
       throw new InventoryError(403, 'not_permitted')
+    case 'HLO01': // opening stock: once per batch and location, before the premises' first sale (0025)
+      throw new InventoryError(409, 'opening_stock_not_allowed')
     case '22003': // a balance would overflow a Postgres integer
       throw new InventoryError(400, 'quantity_invalid')
     case '40P01': // deadlock, serialization failure: nothing was posted; the same request may be sent again
@@ -186,7 +190,12 @@ export async function postStock(deps: InventoryDeps, c: Caller, input: PostingRe
       const { facts, locations } = await factsFor(t, doc)
       const problem = postingProblems(doc, facts, new Date())[0]
       if (problem) throw new InventoryError(400, problem.code, problem.line)
-      if (![...locations.values()].every((l) => canPostStock(c.access, doc.kind, l.premisesId))) throw new InventoryError(403, 'not_permitted')
+      if (doc.kind === 'release') {
+        // Out of quarantine into sellable stock: the pharmacist in charge there, with their own credential (Step 2.5).
+        const [{ day }] = (await t`select app_business_day()::text as day`) as unknown as [{ day: string }]
+        const credentials = await credentialFactsOf(t, c.userId)
+        if (![...locations.values()].every((l) => l.premisesId !== null && canReleaseStock(c.access, credentials, l.premisesId, day))) throw new InventoryError(403, 'not_permitted')
+      } else if (![...locations.values()].every((l) => canPostStock(c.access, doc.kind, l.premisesId))) throw new InventoryError(403, 'not_permitted')
       premisesId = locations.get(firstLocation(doc) ?? '')?.premisesId ?? null
     }
     const reason = 'reason' in doc ? doc.reason.trim() : null
