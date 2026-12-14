@@ -1,5 +1,5 @@
 import type { PremisesCategory, ProductCategory, RuleVersion, TaxCode } from '@hola/domain'
-import { credentialIsValid, type CredentialFacts } from './credentials.ts'
+import { pharmacistInChargeAt, type CredentialFacts } from './credentials.ts'
 import { ruleVersionInForce } from './eligibility.ts'
 import { businessDay } from './sync-actor.ts'
 import type { StaffAccess } from './identity.ts'
@@ -136,12 +136,7 @@ export function needsPharmacistAuthorization(versions: ReadonlyArray<RuleVersion
  * An ADDO Dispenser credential does not count (pending the pharmacist's answer). Mirrored by migration 0022.
  */
 export function canAuthorizeRangeMedicine(staff: StaffAccess, credentials: ReadonlyArray<CredentialFacts>, premisesId: string, today: string): boolean {
-  // The assignment itself, not rolesAtPremises: that pairs every role with every assigned premises, so a PIC at
-  // one premises who is General Manager at another would count as PIC at both.
-  return (
-    staff.assignments.some((a) => a.role === 'Superintendent / PIC' && a.premisesId === premisesId) &&
-    credentials.some((c) => c.userId === staff.userId && c.premisesId === premisesId && c.designation === 'Pharmacist' && credentialIsValid(c, today))
-  )
+  return pharmacistInChargeAt(staff, credentials, premisesId, today)
 }
 
 export type AssortmentLevels = { minQty: number | null; reorderPoint: number | null; maxQty: number | null }

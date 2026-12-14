@@ -57,7 +57,7 @@ beforeAll(async () => {
         ids[`${loc}_${k}_${org}`] = l!.id
       }
     }
-    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${o!.id}, 'Demo ibuprofen 200 mg', 'tablet') returning id`
+    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit, demo) values (${o!.id}, 'Demo ibuprofen 200 mg', 'tablet', true) returning id`
     ids[`product_${org}`] = prod!.id
   }
   const people: Array<[string, 'a' | 'b', AppRole, string | null]> = [
@@ -76,6 +76,13 @@ beforeAll(async () => {
     ids[`user_${k}`] = u!.id
     callers[k] = caller(orgId, u!.id, [{ role, premisesId }])
   }
+  // pic_one is the pharmacist in charge at premises one, with a verified Pharmacist credential there: releasing
+  // stock from quarantine needs both (Step 2.5, decided 14 Dec 2026). Fictional demo data.
+  const doc = randomUUID()
+  await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
+    values (${doc}, ${ids.org_a!}, 'Credential evidence', 'application/pdf', 10, ${'0'.repeat(64)}, ${ids.org_a! + '/' + doc}, ${ids.user_pic_one!})`
+  await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
+    values (${ids.org_a!}, ${ids.user_pic_one!}, ${ids.one_a!}, 'Pharmacist', 'DEMO-PH-1', 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc}, ${ids.user_owner_a!})`
   const [term] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by)
     values (${ids.org_a!}, ${ids.one_a!}, 'R1', 'Counter 1', ${ids.user_owner_a!}) returning id`
   ids.terminal_a = term!.id
@@ -170,9 +177,9 @@ describe('AC-14, AC-18: posting a document', () => {
     const b = await batch()
     await receive('gm_one', b, 5, 'quar_one_a')
     const key = randomUUID()
-    const released = await move('gm_one', 'release', b, 2, 'quar_one_a', 'store_one_a', key)
+    const released = await move('pic_one', 'release', b, 2, 'quar_one_a', 'store_one_a', key)
     await owner`update stock_batches set status = 'Recalled' where id = ${b}`
-    expect(await move('gm_one', 'release', b, 2, 'quar_one_a', 'store_one_a', key)).toEqual({ ...released, replayed: true })
+    expect(await move('pic_one', 'release', b, 2, 'quar_one_a', 'store_one_a', key)).toEqual({ ...released, replayed: true })
     expect(await onHand(b)).toBe(2)
   })
 
@@ -194,7 +201,7 @@ describe('business checks come first (packages/rules postingProblems)', () => {
     for (const over of [{ expiry: '2020-01-01' }, { status: 'Recalled' }, { status: 'Quarantined' }]) {
       const b = await batch(over)
       await receive('owner_a', b, 3, 'quar_one_a')
-      expect(await failure(move('gm_one', 'release', b, 1, 'quar_one_a', 'store_one_a'))).toEqual({ status: 400, code: 'batch_not_sellable', line: 1 })
+      expect(await failure(move('pic_one', 'release', b, 1, 'quar_one_a', 'store_one_a'))).toEqual({ status: 400, code: 'batch_not_sellable', line: 1 })
     }
   })
 
@@ -249,13 +256,16 @@ describe('permissions: the role a document needs, held at that premises (canPost
     expect(await failure(reverseStock(deps(), callers.inv_two!, { idempotencyKey: randomUUID(), postingId: received.postingId, reason: 'Posted in error' }))).toMatchObject({ status: 403, code: 'not_permitted' })
   })
 
-  it('a Cashier posts nothing here; the pharmacist in charge adjusts and releases at their premises', async () => {
+  it('a Cashier posts nothing here; the pharmacist in charge adjusts and releases at their premises; a General Manager cannot release', async () => {
     const b = await batch()
     expect(await failure(receive('cash_one', b, 1))).toMatchObject({ status: 403, code: 'not_permitted' })
+    await receive('gm_one', b, 1, 'quar_one_a')
+    expect(await failure(move('gm_one', 'release', b, 1, 'quar_one_a', 'store_one_a'))).toMatchObject({ status: 403, code: 'not_permitted' })
     await receive('pic_one', b, 3, 'quar_one_a')
     await move('pic_one', 'release', b, 3, 'quar_one_a', 'store_one_a')
     await adjust('pic_one', b, -1)
     expect(await onHand(b)).toBe(2)
+    expect(await onHand(b, 'quar_one_a')).toBe(1)
   })
 })
 

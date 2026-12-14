@@ -202,6 +202,31 @@ export const stockBatches = pgTable('stock_batches', {
   status: text('status').$type<'Available' | 'Quarantined' | 'Recalled' | 'Damaged' | 'Suspended'>().notNull(),
   // 0023: optional; cost comes with goods receipts in Phase 3 (the receipt line's total, whole TZS)
   unitCostTzs: bigint('unit_cost_tzs', { mode: 'number' }),
+  // 0025: who created it; the latest status change's who, why and when (every change: stockBatchStatusChanges)
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  statusChangedBy: uuid('status_changed_by'),
+  statusReason: text('status_reason'),
+  statusReference: text('status_reference'),
+  statusIdempotencyKey: text('status_idempotency_key'),
+  statusRequestHash: text('status_request_hash'),
+  statusChangedAt: timestamp('status_changed_at', { withTimezone: true }),
+})
+
+// 0025: every status a batch has had (from null: created), kept for good; written only by a trigger
+export const stockBatchStatusChanges = pgTable('stock_batch_status_changes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  batchId: uuid('batch_id').notNull(),
+  fromStatus: text('from_status'),
+  toStatus: text('to_status').notNull(),
+  changedBy: uuid('changed_by'),
+  reason: text('reason'),
+  reference: text('reference'),
+  credentialIds: uuid('credential_ids').array(),
+  idempotencyKey: text('idempotency_key'),
+  requestHash: text('request_hash'),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
 })
 
 // 0023: one posting per business document, claimed by its idempotency key; written only by post_stock and
