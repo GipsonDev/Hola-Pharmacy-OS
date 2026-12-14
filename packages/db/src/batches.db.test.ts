@@ -44,7 +44,13 @@ beforeAll(async () => {
       const [store] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${o!.id}, ${p!.id}, 'Store', 'Store') returning id`
       Object.assign(ids, { [`prem${k}_${org}`]: p!.id, [`store${k}_${org}`]: store!.id })
     }
-    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${o!.id}, 'Demo amoxicillin 250 mg', 'capsule') returning id`
+    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit, demo) values (${o!.id}, 'Demo amoxicillin 250 mg', 'capsule', true) returning id`
+    // A warehouse with a store, to show warehouse stock is never released or unblocked yet.
+    const [wh] = await owner`insert into warehouses (organization_id, legal_entity_id, name) values (${o!.id}, ${le!.id}, 'Central') returning id`
+    const [whStore] = await owner`insert into stock_locations (organization_id, warehouse_id, name, kind, sellable) values (${o!.id}, ${wh!.id}, 'Bulk', 'Store', false) returning id`
+    const [whQuar] = await owner`insert into stock_locations (organization_id, warehouse_id, name, kind, sellable) values (${o!.id}, ${wh!.id}, 'Hold', 'Quarantine', false) returning id`
+    const [quar1] = await owner`insert into stock_locations (organization_id, premises_id, name, kind, sellable) values (${o!.id}, ${ids[`prem1_${org}`]!}, 'Quarantine', 'Quarantine', false) returning id`
+    Object.assign(ids, { [`wh_${org}`]: whStore!.id, [`whquar_${org}`]: whQuar!.id, [`quar1_${org}`]: quar1!.id })
     ids[`product_${org}`] = prod!.id
   }
   const people: Array<[string, string, string | null]> = [
@@ -76,12 +82,16 @@ async function batch(number = 'L-' + randomUUID().slice(0, 8), expiry = '2028-06
     values (${ids.org_a!}, ${ids.product_a!}, ${number}, ${expiry}, ${ids.gm1!}) returning id`)
   return b!.id as string
 }
-const setStatus = (batchId: string, to: string, by: string, reason: string | null = 'Checked by the pharmacist') =>
-  asA((t) => t`update stock_batches set status = ${to}, status_changed_by = ${by}, status_reason = ${reason} where id = ${batchId}`)
+/** Through change_batch_status, the only way the app changes a status; `from` defaults to the status now. */
+async function setStatus(batchId: string, to: string, by: string, reason: string | null = 'Checked by the pharmacist', from?: string, reference: string | null = null) {
+  const current = from ?? ((await owner`select status from stock_batches where id = ${batchId}`)[0]!.status as string)
+  const [r] = await asA((t) => t`select * from change_batch_status(${batchId}, ${current}, ${to}, ${by}, ${reason}, ${reference})`)
+  return r!.replayed as boolean
+}
 const history = (batchId: string) =>
   owner`select from_status, to_status, changed_by, reason from stock_batch_status_changes where batch_id = ${batchId} order by changed_at, to_status`
 const post = (type: string, lines: unknown[], key = randomUUID(), actor = ids.gm1!) =>
-  asA((t) => t`select * from post_stock(${key}, ${type}, ${'DOC-' + key.slice(0, 6)}, ${actor}, ${type === 'adjustment' ? 'Count correction' : null}, null, false, ${t.json(lines as postgres.JSONValue)})`).then((r) => r[0]!)
+  asA((t) => t`select * from post_stock(${key}, ${type}, ${'DOC-' + key.slice(0, 6)}, ${actor}, ${['adjustment', 'quarantine', 'release'].includes(type) ? 'Count correction' : null}, null, false, ${t.json(lines as postgres.JSONValue)})`).then((r) => r[0]!)
 const line = (movementType: string, batchId: string, quantity: number, location = ids.store1_a!) => ({ movement_type: movementType, location_id: location, batch_id: batchId, quantity })
 const err = (code: string) => expect.objectContaining({ code })
 
@@ -109,9 +119,27 @@ describe('AC-07: a batch\'s status moves only as allowed, with a dated history',
     const b = await batch()
     await expect(setStatus(b, 'Quarantined', ids.gm1!, null)).rejects.toThrow(/reason/)
     await expect(setStatus(b, 'Quarantined', ids.gm1!, '  ')).rejects.toThrow(/reason/)
-    await expect(asA((t) => t`update stock_batches set status = 'Quarantined', status_reason = 'Damaged' where id = ${b}`)).rejects.toThrow(/names who/)
+    // The app never updates a batch row itself, so it can never leave a previous person's name as the actor.
+    await expect(asA((t) => t`update stock_batches set status = 'Quarantined', status_reason = 'Damaged' where id = ${b}`)).rejects.toThrow(/permission denied/)
     const [stranger] = await owner`insert into users (organization_id, full_name) values (${ids.org_b!}, 'Other org') returning id`
     await expect(setStatus(b, 'Quarantined', stranger!.id, 'Damaged')).rejects.toThrow(/active user of this organization/)
+  })
+
+  it('a repeat of the same change by the same person is answered as a repeat; a stale form is refused', async () => {
+    const b = await batch()
+    expect(await setStatus(b, 'Quarantined', ids.gm1!, 'Damaged packaging seen', 'Available', 'TMDA-NOTICE-1')).toBe(false)
+    expect(await setStatus(b, 'Quarantined', ids.gm1!, 'Damaged packaging seen', 'Available', 'TMDA-NOTICE-1')).toBe(true)
+    await expect(setStatus(b, 'Recalled', ids.pic1!, 'Recall notice', 'Available')).rejects.toEqual(err('HLB01'))
+    expect((await history(b)).length).toBe(2)
+    const [h] = await owner`select reference from stock_batch_status_changes where batch_id = ${b} and to_status = 'Quarantined'`
+    expect(h!.reference).toBe('TMDA-NOTICE-1')
+  })
+
+  it('a batch\'s product is of its own organization', async () => {
+    await expect(
+      asA((t) => t`insert into stock_batches (organization_id, product_id, batch_number, expiry, created_by)
+        values (${ids.org_a!}, ${ids.product_b!}, ${'X-' + randomUUID().slice(0, 6)}, '2028-06-30', ${ids.gm1!})`),
+    ).rejects.toEqual(err('HLT01'))
   })
 
   it('the history is the database\'s own record: the app reads it, nobody writes, changes or deletes it', async () => {
@@ -131,6 +159,10 @@ describe('non-negotiable 6: unblocking a batch needs the pharmacist in charge at
     for (const who of ['gm1', 'nocred', 'owner_a']) await expect(setStatus(b, 'Available', ids[who]!)).rejects.toEqual(err('HLA01'))
     await setStatus(b, 'Available', ids.pic1!)
     expect((await history(b)).at(-1)).toMatchObject({ from_status: 'Quarantined', to_status: 'Available', changed_by: ids.pic1 })
+    // The credential that made it lawful is recorded with the unblock (compliance review M4).
+    const [h] = await owner`select credential_ids from stock_batch_status_changes where batch_id = ${b} and to_status = 'Available' and from_status is not null`
+    const [cred] = await owner`select id from professional_credentials where user_id = ${ids.pic1!}`
+    expect(h!.credential_ids).toEqual([cred!.id])
   })
 
   it('held at two premises: only a pharmacist in charge at both unblocks it (block one premises with a quarantine move instead)', async () => {
@@ -146,6 +178,54 @@ describe('non-negotiable 6: unblocking a batch needs the pharmacist in charge at
     await setStatus(b, 'Quarantined', ids.gm1!, 'Damaged packaging seen')
     await expect(setStatus(b, 'Available', ids.gm1!)).rejects.toEqual(err('HLA01'))
     await setStatus(b, 'Available', ids.pic1!)
+  })
+})
+
+describe('warehouses have no pharmacist in charge yet (decided 14 Dec 2026)', () => {
+  it('a batch with stock at a warehouse is not unblocked, even by a pharmacist in charge everywhere else', async () => {
+    const b = await batch()
+    await post('purchase_receipt', [line('purchase_receipt', b, 5, ids.wh_a!)])
+    await setStatus(b, 'Quarantined', ids.gm1!, 'Supplier query')
+    await expect(setStatus(b, 'Available', ids.pic12!)).rejects.toEqual(err('HLA01'))
+  })
+
+  it('stock is never released at a warehouse', async () => {
+    const b = await batch()
+    await post('purchase_receipt', [line('purchase_receipt', b, 5, ids.whquar_a!)])
+    await expect(post('release', [line('release', b, -2, ids.whquar_a!), line('release', b, 2, ids.wh_a!)], randomUUID(), ids.pic12!)).rejects.toEqual(err('HLA01'))
+  })
+})
+
+describe('stock leaves a quarantine location only by a release, by the pharmacist in charge (reviews of PR A)', () => {
+  async function quarantined() {
+    const b = await batch()
+    await post('purchase_receipt', [line('purchase_receipt', b, 10)])
+    const q = await post('quarantine', [line('quarantine', b, -4), line('quarantine', b, 4, ids.quar1_a!)])
+    return { b, q }
+  }
+
+  it('the database refuses a release posted by anyone but the pharmacist in charge there', async () => {
+    const { b } = await quarantined()
+    const release = (who: string) => post('release', [line('release', b, -1, ids.quar1_a!), line('release', b, 1)], randomUUID(), ids[who]!)
+    for (const who of ['gm1', 'nocred', 'owner_a']) await expect(release(who)).rejects.toEqual(err('HLA01'))
+    await release('pic1')
+  })
+
+  it('no adjustment in a quarantine location', async () => {
+    const { b } = await quarantined()
+    await expect(post('adjustment', [line('adjustment', b, -4, ids.quar1_a!)])).rejects.toEqual(err('HLV01'))
+    await expect(post('adjustment', [line('adjustment', b, 1, ids.quar1_a!)])).rejects.toEqual(err('HLV01'))
+  })
+
+  it('reversing a quarantine posting is a release: the pharmacist in charge only, and never for a blocked or expired batch', async () => {
+    const { q } = await quarantined()
+    const reverse = (who: string, postingId = q.posting_id) =>
+      asA((t) => t`select * from reverse_stock_posting(${randomUUID()}, ${postingId}, ${ids[who]!}, 'Quarantined by mistake')`)
+    await expect(reverse('gm1')).rejects.toEqual(err('HLA01'))
+    await reverse('pic1')
+    const other = await quarantined()
+    await setStatus(other.b, 'Recalled', ids.pic1!, 'Recall notice')
+    await expect(reverse('pic1', other.q.posting_id)).rejects.toEqual(err('HLV01'))
   })
 })
 
@@ -190,6 +270,36 @@ describe('opening stock (owner\'s review of PR #37): once per batch and location
     const key = randomUUID()
     const first = await post('opening_stock', [line('adjustment', b, 7)], key)
     expect(await post('opening_stock', [line('adjustment', b, 7)], key)).toEqual({ posting_id: first.posting_id, replayed: true })
+  })
+
+  it('never after a sale made offline and recorded, even before it is posted', async () => {
+    const [p3] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category)
+      select organization_id, legal_entity_id, ${'C' + randomUUID().slice(0, 6)}, 'Branch 3', 'Retail Pharmacy' from premises where id = ${ids.prem1_a!} returning id`
+    const [store3] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${ids.org_a!}, ${p3!.id}, 'Store', 'Store') returning id`
+    const [term] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by) values (${ids.org_a!}, ${p3!.id}, 'R1', 'Counter', ${ids.gm1!}) returning id`
+    await owner`insert into offline_sync_events (event_id, organization_id, terminal_id, sequence, schema_version, event_type, payload, status, outcome,
+        premises_id, actor_user_id, occurred_at, synced_by_user_id)
+      values (${randomUUID()}, ${ids.org_a!}, ${term!.id}, 1, 1, 'sale.committed', '{}'::jsonb, 'review_required', '{}'::jsonb, ${p3!.id}, ${ids.gm1!}, now(), ${ids.gm1!})`
+    await expect(post('opening_stock', [line('adjustment', await batch(), 5, store3!.id)])).rejects.toEqual(err('HLO01'))
+  })
+
+  it('a first sale and an opening stock at one premises at the same time never both pass', async () => {
+    const [p4] = await owner`insert into premises (organization_id, legal_entity_id, code, name, category)
+      select organization_id, legal_entity_id, ${'D' + randomUUID().slice(0, 6)}, 'Branch 4', 'Retail Pharmacy' from premises where id = ${ids.prem1_a!} returning id`
+    const [a] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${ids.org_a!}, ${p4!.id}, 'Shelf A', 'Store') returning id`
+    const [c] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${ids.org_a!}, ${p4!.id}, 'Shelf C', 'Store') returning id`
+    const sold = await batch()
+    await post('opening_stock', [line('adjustment', sold, 5, a!.id)])
+    const counted = await batch()
+    const sale = asA(async (t) => {
+      const r = await t`select * from post_stock(${randomUUID()}, 'sale', 'SALE-1', ${ids.gm1!}, null, null, false, ${t.json([line('sale', sold, -1, a!.id)] as postgres.JSONValue)})`
+      await t`select pg_sleep(0.3)`
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    const results = await Promise.allSettled([sale, post('opening_stock', [line('adjustment', counted, 5, c!.id)])])
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    expect((results[1] as PromiseRejectedResult).reason).toEqual(err('HLO01'))
   })
 
   it('never at a premises after its first sale', async () => {

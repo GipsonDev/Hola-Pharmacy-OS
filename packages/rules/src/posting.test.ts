@@ -100,6 +100,11 @@ describe('postingProblems', () => {
     expect(codes({ kind: 'purchase_receipt', lines: [{ batchId: 'ok', locationId: 'nope', quantity: 1 }] })).toEqual(['location_unknown'])
   })
 
+  it('no adjustment in a quarantine location: stock leaves it only by a release (Step 2.5 reviews)', () => {
+    expect(codes({ kind: 'adjustment', reason: 'Recount', lines: [{ batchId: 'ok', locationId: 'quar', quantity: -1 }] })).toEqual(['location_not_allowed'])
+    expect(codes({ kind: 'adjustment', reason: 'Recount', lines: [{ batchId: 'ok', locationId: 'quar', quantity: 1 }] })).toEqual(['location_not_allowed'])
+  })
+
   it('stock is never received into an in-transit location', () => {
     expect(codes({ kind: 'purchase_receipt', lines: [{ batchId: 'ok', locationId: 'transit', quantity: 1 }] })).toEqual(['location_not_allowed'])
     expect(codes({ kind: 'opening_stock', lines: [{ batchId: 'ok', locationId: 'transit', quantity: 1 }] })).toEqual(['location_not_allowed'])

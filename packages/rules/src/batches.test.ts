@@ -15,6 +15,7 @@ import type { StaffAccess } from './identity.ts'
 const today = '2026-12-14'
 const at = (role: string, premisesId: string | null, userId = 'u1'): StaffAccess => ({ userId, assignments: [{ role: role as never, premisesId }] })
 const both = (a: StaffAccess, role: string, premisesId: string): StaffAccess => ({ userId: a.userId, assignments: [...a.assignments, { role: role as never, premisesId }] })
+const held = (premises: string[], warehouse = false) => ({ premises, warehouse })
 const cred = (premisesId: string, over: Partial<ProfessionalCredential> = {}): ProfessionalCredential => ({
   userId: 'u1',
   premisesId,
@@ -47,48 +48,55 @@ describe('batchMoveAllowed: the batch status moves (the database enforces the sa
 })
 
 describe('canChangeBatchStatus (decided 14 Dec 2026)', () => {
-  it('quarantine, suspend or damage: an approver or Inventory Officer at a premises holding the batch, or the Owner', () => {
+  it('quarantine, suspend or damage the whole batch: the Owner, or the Superintendent / PIC at a premises holding it (reviews of PR A)', () => {
     for (const to of ['Quarantined', 'Suspended', 'Damaged'] as const) {
-      expect(canChangeBatchStatus(at('Inventory Officer', 'p1'), [], 'Available', to, ['p1'], today)).toBe(true)
-      expect(canChangeBatchStatus(at('General Manager', 'p1'), [], 'Available', to, ['p1', 'p2'], today)).toBe(true)
-      expect(canChangeBatchStatus(at('Owner', null), [], 'Available', to, ['p2'], today)).toBe(true)
-      // Not at a premises holding it, or a Cashier.
-      expect(canChangeBatchStatus(at('Inventory Officer', 'p3'), [], 'Available', to, ['p1'], today)).toBe(false)
-      expect(canChangeBatchStatus(at('Cashier', 'p1'), [], 'Available', to, ['p1'], today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], 'Available', to, held(['p1', 'p2']), today)).toBe(true)
+      expect(canChangeBatchStatus(at('Owner', null), [], 'Available', to, held(['p2']), today)).toBe(true)
+      // An Inventory Officer or General Manager moves stock to quarantine at their premises instead.
+      expect(canChangeBatchStatus(at('Inventory Officer', 'p1'), [], 'Available', to, held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('General Manager', 'p1'), [], 'Available', to, held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p3'), [], 'Available', to, held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('Cashier', 'p1'), [], 'Available', to, held(['p1']), today)).toBe(false)
     }
   })
 
   it('a recall: the Owner, or the Superintendent / PIC at a premises holding the batch', () => {
-    expect(canChangeBatchStatus(at('Owner', null), [], 'Available', 'Recalled', ['p1'], today)).toBe(true)
-    expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], 'Available', 'Recalled', ['p1'], today)).toBe(true)
-    expect(canChangeBatchStatus(at('General Manager', 'p1'), [], 'Available', 'Recalled', ['p1'], today)).toBe(false)
-    expect(canChangeBatchStatus(at('Inventory Officer', 'p1'), [], 'Available', 'Recalled', ['p1'], today)).toBe(false)
+    expect(canChangeBatchStatus(at('Owner', null), [], 'Available', 'Recalled', held(['p1']), today)).toBe(true)
+    expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], 'Available', 'Recalled', held(['p1']), today)).toBe(true)
+    expect(canChangeBatchStatus(at('General Manager', 'p1'), [], 'Available', 'Recalled', held(['p1']), today)).toBe(false)
+    expect(canChangeBatchStatus(at('Inventory Officer', 'p1'), [], 'Available', 'Recalled', held(['p1']), today)).toBe(false)
   })
 
   it('non-negotiable 6: release or un-suspend needs the PIC role AND a valid Pharmacist credential at every premises holding stock', () => {
     for (const from of ['Quarantined', 'Suspended'] as const) {
-      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], from, 'Available', ['p1'], today)).toBe(true)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], from, 'Available', held(['p1']), today)).toBe(true)
       // Held at a second premises where they are not the pharmacist in charge: refused.
-      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], from, 'Available', ['p1', 'p2'], today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], from, 'Available', held(['p1', 'p2']), today)).toBe(false)
       const atBoth = both(at('Superintendent / PIC', 'p1'), 'Superintendent / PIC', 'p2')
-      expect(canChangeBatchStatus(atBoth, [cred('p1'), cred('p2')], from, 'Available', ['p1', 'p2'], today)).toBe(true)
+      expect(canChangeBatchStatus(atBoth, [cred('p1'), cred('p2')], from, 'Available', held(['p1', 'p2']), today)).toBe(true)
       // The role without the credential, a credential elsewhere, an expired one, or the Owner or GM role: refused.
-      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], from, 'Available', ['p1'], today)).toBe(false)
-      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p2')], from, 'Available', ['p1'], today)).toBe(false)
-      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1', { expiry: '2026-12-14' })], from, 'Available', ['p1'], today)).toBe(false)
-      expect(canChangeBatchStatus(at('Owner', null), [cred('p1')], from, 'Available', ['p1'], today)).toBe(false)
-      expect(canChangeBatchStatus(at('General Manager', 'p1'), [cred('p1')], from, 'Available', ['p1'], today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], from, 'Available', held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p2')], from, 'Available', held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1', { expiry: '2026-12-14' })], from, 'Available', held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('Owner', null), [cred('p1')], from, 'Available', held(['p1']), today)).toBe(false)
+      expect(canChangeBatchStatus(at('General Manager', 'p1'), [cred('p1')], from, 'Available', held(['p1']), today)).toBe(false)
     }
   })
 
+  it('a batch with stock at a warehouse is never unblocked (no pharmacist in charge there yet)', () => {
+    const both12 = both(at('Superintendent / PIC', 'p1'), 'Superintendent / PIC', 'p2')
+    expect(canChangeBatchStatus(both12, [cred('p1'), cred('p2')], 'Quarantined', 'Available', held(['p1'], true), today)).toBe(false)
+    expect(canChangeBatchStatus(both12, [cred('p1'), cred('p2')], 'Quarantined', 'Available', held([], true), today)).toBe(false)
+  })
+
   it('a batch no premises holds is released by a pharmacist in charge at any premises', () => {
-    expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], 'Quarantined', 'Available', [], today)).toBe(true)
-    expect(canChangeBatchStatus(at('General Manager', 'p1'), [], 'Quarantined', 'Available', [], today)).toBe(false)
+    expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], 'Quarantined', 'Available', held([]), today)).toBe(true)
+    expect(canChangeBatchStatus(at('General Manager', 'p1'), [], 'Quarantined', 'Available', held([]), today)).toBe(false)
   })
 
   it('never a move the status table refuses', () => {
-    expect(canChangeBatchStatus(at('Owner', null), [], 'Recalled', 'Available', ['p1'], today)).toBe(false)
-    expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], 'Recalled', 'Available', ['p1'], today)).toBe(false)
+    expect(canChangeBatchStatus(at('Owner', null), [], 'Recalled', 'Available', held(['p1']), today)).toBe(false)
+    expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [cred('p1')], 'Recalled', 'Available', held(['p1']), today)).toBe(false)
   })
 })
 

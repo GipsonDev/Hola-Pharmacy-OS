@@ -53,7 +53,7 @@ beforeAll(async () => {
         ids[`${loc}_${k}_${org}`] = l!.id
       }
     }
-    const [prod] = await owner`insert into master_products (organization_id, generic_name, strength, base_unit) values (${o!.id}, 'Demo paracetamol', '500 mg', 'tablet') returning id`
+    const [prod] = await owner`insert into master_products (organization_id, generic_name, strength, base_unit, demo) values (${o!.id}, 'Demo paracetamol', '500 mg', 'tablet', true) returning id`
     ids[`product_${org}`] = prod!.id
   }
   const people: Array<[string, 'a' | 'b', string, string[]]> = [
@@ -113,8 +113,8 @@ const post = (who: string, document: object, key = randomUUID()) =>
   call('POST', `${I}/postings`, { jar: jars[who]!, body: { idempotencyKey: key, documentId: 'DOC-' + key.slice(0, 6), document } })
 const opening = (who: string, batchId: string, quantity: number, location = 'store_one_a') =>
   post(who, { kind: 'opening_stock', lines: [{ batchId, locationId: ids[location]!, quantity }] })
-const status = (who: string, batchId: string, from: string, to: string, reason = 'Checked on the shelf') =>
-  call('POST', `${I}/batches/${batchId}/status`, { jar: jars[who]!, body: { from, to, reason } })
+const status = (who: string, batchId: string, from: string, to: string, reason = 'Checked on the shelf', reference?: string) =>
+  call('POST', `${I}/batches/${batchId}/status`, { jar: jars[who]!, body: { from, to, reason, ...(reference ? { reference } : {}) } })
 const inventory = (who: string, premises: string) => call('GET', `${I}/premises/${ids[premises]!}`, { jar: jars[who]! })
 
 describe('batches (spec §7.2)', () => {
@@ -191,28 +191,38 @@ describe('AC-07: inventory by batch and location, in five columns that always ad
 })
 
 describe('batch status (decided 14 Dec 2026, provisional): organization-wide, unblocked only by the pharmacist in charge everywhere it is held', () => {
-  it('blocked by an Inventory Officer where it is held; recalled only by the Owner or the pharmacist; history kept', async () => {
+  it('the whole batch is blocked or recalled only by the Owner or the pharmacist where it is held; others quarantine stock; history kept', async () => {
     const b = await batch()
     await opening('gm_one', b.id, 10)
-    expect((await status('inv_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(200)
-    expect((await status('gm_one', b.id, 'Quarantined', 'Recalled', 'Recall notice')).statusCode).toBe(403)
-    // A stale form: the batch is not in the status it names.
-    expect(code(await status('pic_one', b.id, 'Available', 'Recalled', 'Recall notice'))).toBe('batch_changed')
-    expect((await status('pic_one', b.id, 'Quarantined', 'Recalled', 'Recall notice')).statusCode).toBe(200)
+    // An Inventory Officer or General Manager moves stock to quarantine at their premises instead (reviews of PR A).
+    expect((await status('inv_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(403)
+    expect((await status('gm_one', b.id, 'Available', 'Damaged', 'Crushed carton')).statusCode).toBe(403)
+    expect((await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(200)
+    // A retry of the same change returns the batch as it is; a stale form is refused.
+    expect((await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(200)
+    expect(code(await status('owner_a', b.id, 'Available', 'Recalled', 'Recall notice'))).toBe('batch_changed')
+    expect((await status('owner_a', b.id, 'Quarantined', 'Recalled', 'Manufacturer recall', 'TMDA-RC-2026-001')).statusCode).toBe(200)
     expect(code(await status('owner_a', b.id, 'Recalled', 'Available', 'Back on the shelf'))).toBe('batch_move_not_allowed')
-    const detail = (await call('GET', `${I}/batches/${b.id}`, { jar: jars.gm_one! })).json() as { history: Array<{ fromStatus: string | null; toStatus: string; reason: string | null }> }
-    expect(detail.history.map((h) => [h.fromStatus, h.toStatus])).toEqual([
-      [null, 'Available'],
-      ['Available', 'Quarantined'],
-      ['Quarantined', 'Recalled'],
+    const detail = (await call('GET', `${I}/batches/${b.id}`, { jar: jars.gm_one! })).json() as {
+      holdings: Array<{ premisesId: string; onHand: number }>
+      history: Array<{ fromStatus: string | null; toStatus: string; reference: string | null }>
+    }
+    expect(detail.history.map((h) => [h.fromStatus, h.toStatus, h.reference])).toEqual([
+      [null, 'Available', null],
+      ['Available', 'Quarantined', null],
+      ['Quarantined', 'Recalled', 'TMDA-RC-2026-001'],
     ])
+    // AC-15 (located): where it is held now, with quantities.
+    expect(detail.holdings.map((h) => [h.premisesId, h.onHand])).toEqual([[ids.one_a, 10]])
+    // The history names people and reasons: not for a Cashier.
+    expect((await call('GET', `${I}/batches/${b.id}`, { jar: jars.cash_one! })).statusCode).toBe(403)
   })
 
   it('non-negotiable 6: release needs the pharmacist in charge with a credential at every premises holding it', async () => {
     const b = await batch()
     await opening('gm_one', b.id, 5)
     await opening('gm_two', b.id, 5, 'store_two_a')
-    expect((await status('gm_one', b.id, 'Available', 'Suspended', 'Supplier query')).statusCode).toBe(200)
+    expect((await status('pic_one', b.id, 'Available', 'Suspended', 'Supplier query')).statusCode).toBe(200)
     for (const who of ['owner_a', 'gm_one', 'nocred_one', 'pic_one']) {
       const res = await status(who, b.id, 'Suspended', 'Available', 'Supplier confirmed')
       expect([who, res.statusCode]).toEqual([who, 403])
@@ -223,7 +233,7 @@ describe('batch status (decided 14 Dec 2026, provisional): organization-wide, un
   it('held at one premises: its pharmacist in charge releases it', async () => {
     const b = await batch()
     await opening('gm_one', b.id, 5)
-    await status('inv_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')
+    await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')
     expect((await status('pic_one', b.id, 'Quarantined', 'Available', 'Checked: packaging only')).statusCode).toBe(200)
   })
 })
@@ -240,6 +250,33 @@ describe('moving stock out of a quarantine location (decided 14 Dec 2026)', () =
       expect([who, res.statusCode]).toEqual([who, 403])
     }
     expect((await move('pic_one', 'release', 'quar_one_a', 'store_one_a')).statusCode).toBe(200)
+  })
+
+  it('reversing a quarantine is a release: refused to a General Manager, allowed to the pharmacist in charge (reviews of PR A, H1)', async () => {
+    const b = await batch()
+    await opening('gm_one', b.id, 8)
+    const q = await post('inv_one', { kind: 'quarantine', reason: 'Damaged packaging', from: ids.store_one_a, to: ids.quar_one_a, lines: [{ batchId: b.id, quantity: 3 }] })
+    const posting = (q.json() as { postingId: string }).postingId
+    const reverse = (who: string) => call('POST', `${I}/postings/${posting}/reverse`, { jar: jars[who]!, body: { idempotencyKey: randomUUID(), reason: 'Quarantined by mistake' } })
+    expect((await reverse('gm_one')).statusCode).toBe(403)
+    expect((await reverse('owner_a')).statusCode).toBe(403)
+    expect((await reverse('pic_one')).statusCode).toBe(200)
+  })
+
+  it('no adjustment in a quarantine location: stock leaves it only by a release (reviews of PR A)', async () => {
+    const b = await batch()
+    await opening('gm_one', b.id, 8)
+    await post('inv_one', { kind: 'quarantine', reason: 'Damaged packaging', from: ids.store_one_a, to: ids.quar_one_a, lines: [{ batchId: b.id, quantity: 3 }] })
+    const adjust = await post('gm_one', { kind: 'adjustment', reason: 'Count correction', lines: [{ batchId: b.id, locationId: ids.quar_one_a, quantity: -3 }] })
+    expect(code(adjust)).toBe('location_not_allowed')
+  })
+
+  it('a repeat of a posting is answered only to someone who may post it (security review L5)', async () => {
+    const b = await batch()
+    const key = randomUUID()
+    const body = { kind: 'adjustment', reason: 'Count correction', lines: [{ batchId: b.id, locationId: ids.store_one_a, quantity: 2 }] }
+    expect((await post('gm_one', body, key)).statusCode).toBe(200)
+    expect((await post('cash_one', body, key)).statusCode).toBe(403)
   })
 })
 

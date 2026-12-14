@@ -5,10 +5,12 @@ import { stockBuckets, type StockBuckets } from './stock.ts'
 
 /**
  * Batches (spec §7.2, §7.5; Phase 2 Step 2.5 PR A, decided 14 Dec 2026, provisional until the superintendent
- * pharmacist signs off). A batch's status is organization-wide. Blocking it (quarantine, suspend, damage) is open
- * to whoever may hold stock at a premises holding it; a recall is the Owner's or the pharmacist's; unblocking it
- * (release, un-suspend) needs the pharmacist in charge at EVERY premises holding stock of it. To block stock at
- * one premises only, move it to a quarantine location. Migration 0025 enforces the moves and the unblocking.
+ * pharmacist signs off). A batch's status is organization-wide, so changing it is narrow (reviews of Step 2.5 PR A):
+ * blocking it (quarantine, suspend, damage) or recalling it is for the Owner or the Superintendent / PIC at a
+ * premises holding it; unblocking it (release, un-suspend) needs the pharmacist in charge at EVERY premises holding
+ * stock of it, and is refused while a warehouse holds some (no pharmacist in charge there yet). Anyone else with a
+ * doubt about stock at their premises moves it to a quarantine location. Migration 0025 enforces the moves and
+ * the unblocking.
  */
 
 const MOVES: Readonly<Record<BatchStatus, ReadonlyArray<BatchStatus>>> = {
@@ -24,35 +26,44 @@ export function batchMoveAllowed(from: BatchStatus, to: BatchStatus): boolean {
   return MOVES[from].includes(to)
 }
 
-const BLOCKERS: ReadonlyArray<AppRole> = ['Owner', 'General Manager', 'Superintendent / PIC', 'Inventory Officer']
+/** May create a batch (it holds no stock until a posting places some). */
+const CREATORS: ReadonlyArray<AppRole> = ['Owner', 'General Manager', 'Superintendent / PIC', 'Inventory Officer']
+/** May block or recall a whole batch, organization-wide. */
+const BLOCKERS: ReadonlyArray<AppRole> = ['Owner', 'Superintendent / PIC']
 const holdsAt = (s: StaffAccess, roles: ReadonlyArray<AppRole>, premisesIds: ReadonlyArray<string>) =>
   s.assignments.some((a) => roles.includes(a.role) && (a.role === 'Owner' ? a.premisesId === null : a.premisesId !== null && (premisesIds.length === 0 || premisesIds.includes(a.premisesId))))
 
+/** Where a batch is held now: premises with stock of it, and whether a warehouse holds some. */
+export type BatchHolding = { premises: ReadonlyArray<string>; warehouse: boolean }
+
 /**
- * Whether `s` may move a batch from `from` to `to`. `holding`: the premises holding stock of it now (any, if
- * none). Unblocking needs the pharmacist in charge at every one of them, or at some premises if none holds it.
+ * Whether `s` may move a batch from `from` to `to`. Unblocking needs the pharmacist in charge at every premises
+ * holding it (or at some premises if none holds it) and no stock at a warehouse.
  */
 export function canChangeBatchStatus(
   s: StaffAccess,
   credentials: ReadonlyArray<CredentialFacts>,
   from: BatchStatus,
   to: BatchStatus,
-  holding: ReadonlyArray<string>,
+  holding: BatchHolding,
   today: string,
 ): boolean {
   if (!batchMoveAllowed(from, to)) return false
   if (to === 'Available') {
-    if (holding.length === 0) return s.assignments.some((a) => a.premisesId !== null && pharmacistInChargeAt(s, credentials, a.premisesId, today))
-    return holding.every((p) => pharmacistInChargeAt(s, credentials, p, today))
+    if (holding.warehouse) return false
+    if (holding.premises.length === 0) return s.assignments.some((a) => a.premisesId !== null && pharmacistInChargeAt(s, credentials, a.premisesId, today))
+    return holding.premises.every((p) => pharmacistInChargeAt(s, credentials, p, today))
   }
-  if (to === 'Recalled') return holdsAt(s, ['Owner', 'Superintendent / PIC'], holding)
-  return holdsAt(s, BLOCKERS, holding)
+  return holdsAt(s, BLOCKERS, holding.premises)
 }
 
 /** Creating a batch (it holds no stock until a posting places some): an approver or Inventory Officer anywhere, or the Owner. */
 export function canCreateBatch(s: StaffAccess): boolean {
-  return s.assignments.some((a) => BLOCKERS.includes(a.role))
+  return s.assignments.some((a) => CREATORS.includes(a.role))
 }
+
+/** Reading a batch with its history and holdings: whoever may create batches (the history names people and reasons). */
+export const canReadBatch = canCreateBatch
 
 /** A batch number as printed on the pack: 1 to 40 characters, no leading or trailing space. */
 export function batchNumberProblem(n: string): 'batch_number_invalid' | null {

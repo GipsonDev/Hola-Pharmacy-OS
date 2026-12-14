@@ -1,5 +1,5 @@
 import { UUID_PATTERN, type BatchStatus } from '@hola/domain'
-import { batchMoveAllowed, batchNumberProblem, canChangeBatchStatus, canCreateBatch, isCalendarDay, type SaleLineFacts } from '@hola/rules'
+import { batchMoveAllowed, batchNumberProblem, canChangeBatchStatus, canCreateBatch, canReadBatch, isCalendarDay, type BatchHolding, type SaleLineFacts } from '@hola/rules'
 import { withTenant, type TransactionSql } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
@@ -38,7 +38,20 @@ export type BatchView = {
   createdAt: string
 }
 
-export type BatchHistoryEntry = { fromStatus: BatchStatus | null; toStatus: BatchStatus; changedBy: string | null; reason: string | null; changedAt: string }
+export type BatchHistoryEntry = {
+  fromStatus: BatchStatus | null
+  toStatus: BatchStatus
+  changedBy: string | null
+  reason: string | null
+  /** A recall or regulator notice number, when given (AC-15). */
+  reference: string | null
+  /** An unblock: the actor's valid Pharmacist credentials at the premises holding the batch then. */
+  credentialIds: string[] | null
+  changedAt: string
+}
+
+/** Where the batch is held now, by premises (or warehouse) and location (AC-15: located). */
+export type BatchHoldingRow = { premisesId: string | null; warehouseId: string | null; locationId: string; locationName: string; onHand: number }
 
 const ISO = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
 const BATCH_COLUMNS = (t: TransactionSql) => t`id, product_id, batch_number, expiry::text as expiry, status, status_reason,
@@ -61,13 +74,24 @@ async function loadBatch(t: TransactionSql, id: string, lock = false): Promise<B
   return batchView(r)
 }
 
-/** The premises holding stock of a batch now (positive balance at one of their locations). */
-async function holdingPremises(t: TransactionSql, batchId: string): Promise<string[]> {
+async function holdingsOf(t: TransactionSql, batchId: string): Promise<BatchHoldingRow[]> {
   return (
-    await t`select distinct l.premises_id from stock_balances b join stock_locations l on l.id = b.location_id
-      where b.batch_id = ${batchId} and b.on_hand > 0 and l.premises_id is not null order by l.premises_id`
-  ).map((r) => r.premises_id as string)
+    await t`select l.premises_id, l.warehouse_id, l.id, l.name, b.on_hand from stock_balances b join stock_locations l on l.id = b.location_id
+      where b.batch_id = ${batchId} and b.on_hand > 0 order by l.premises_id nulls last, l.name`
+  ).map((r) => ({
+    premisesId: (r.premises_id as string | null) ?? null,
+    warehouseId: (r.warehouse_id as string | null) ?? null,
+    locationId: r.id as string,
+    locationName: r.name as string,
+    onHand: Number(r.on_hand),
+  }))
 }
+
+/** Where a batch is held now: the premises with stock of it, and whether a warehouse holds some. */
+const holdingOf = (rows: ReadonlyArray<BatchHoldingRow>): BatchHolding => ({
+  premises: [...new Set(rows.flatMap((r) => (r.premisesId ? [r.premisesId] : [])))].sort(),
+  warehouse: rows.some((r) => r.warehouseId !== null),
+})
 
 const today = async (t: TransactionSql) => ((await t`select app_business_day()::text as day`) as unknown as [{ day: string }])[0].day
 
@@ -120,62 +144,80 @@ export async function createBatch(
 }
 
 /**
- * Moves a batch from `from` (the status the user saw) to `to`, with a reason. Blocking: whoever may hold stock at
- * a premises holding it; a recall: the Owner or the pharmacist; unblocking: the pharmacist in charge at every
- * premises holding it (canChangeBatchStatus; the database checks the unblocking too).
+ * Moves a batch from `from` (the status the user saw) to `to`, with a reason and, for a recall or regulator notice,
+ * its reference. Blocking or recalling the whole batch: the Owner or the pharmacist at a premises holding it;
+ * unblocking: the pharmacist in charge at every premises holding it, never while a warehouse holds some
+ * (canChangeBatchStatus; the database checks the moves and the unblocking too). A repeat of the same change by the
+ * same person returns the batch as it is (non-negotiable 9).
  */
 export async function changeBatchStatus(
   deps: InventoryDeps,
   c: Caller,
   batchId: string,
-  input: { from: BatchStatus; to: BatchStatus; reason: string },
+  input: { from: BatchStatus; to: BatchStatus; reason: string; reference?: string | null | undefined },
 ): Promise<BatchView> {
   const reason = input.reason.trim()
   if (reason.length < 3 || reason.length > 200) throw new InventoryError(400, 'reason_required')
+  const reference = input.reference?.trim() || null
+  if (reference !== null && reference.length > 100) throw new InventoryError(400, 'invalid_body')
   return withTenant(deps.sql, c.organizationId, async (t) => {
-    const before = await loadBatch(t, batchId, true)
-    if (before.status !== input.from) throw new InventoryError(409, 'batch_changed')
-    if (!batchMoveAllowed(before.status, input.to)) throw new InventoryError(409, 'batch_move_not_allowed')
-    const holding = await holdingPremises(t, before.id)
-    if (!canChangeBatchStatus(c.access, await credentialFactsOf(t, c.userId), before.status, input.to, holding, await today(t))) {
+    const before = await loadBatch(t, batchId)
+    if (!batchMoveAllowed(input.from, input.to)) throw new InventoryError(409, 'batch_move_not_allowed')
+    const holdings = await holdingsOf(t, before.id)
+    const holding = holdingOf(holdings)
+    if (!canChangeBatchStatus(c.access, await credentialFactsOf(t, c.userId), input.from, input.to, holding, await today(t))) {
       throw new InventoryError(403, 'not_permitted')
     }
+    let replayed = false
     try {
-      await t`update stock_batches set status = ${input.to}, status_changed_by = ${c.userId}, status_reason = ${reason} where id = ${before.id}`
+      const [r] = await t`select replayed from change_batch_status(${before.id}, ${input.from}, ${input.to}, ${c.userId}, ${reason}, ${reference})`
+      replayed = r!.replayed === true
     } catch (e) {
       const code = (e as { code?: string }).code
+      if (code === 'HLB01') throw new InventoryError(409, 'batch_changed')
       if (code === 'HLA01' || code === 'HLT01') throw new InventoryError(403, 'not_permitted')
       if (code === '23514') throw new InventoryError(409, 'batch_move_not_allowed')
       throw e
     }
     const after = await loadBatch(t, before.id)
-    await appendAudit(t, c.organizationId, {
-      ...actorOf(c),
-      premisesId: holding[0] ?? null,
-      action: 'inventory.batch_status_changed',
-      entityType: 'stock_batch',
-      entityId: after.id,
-      before,
-      after: { ...after, holdingPremises: holding },
-      reason,
-    })
+    if (!replayed) {
+      await appendAudit(t, c.organizationId, {
+        ...actorOf(c),
+        premisesId: holding.premises[0] ?? null,
+        action: 'inventory.batch_status_changed',
+        entityType: 'stock_batch',
+        entityId: after.id,
+        before,
+        // Where it was held when it changed, with quantities (AC-15: located).
+        after: { ...after, reference, holdings },
+        reason,
+      })
+    }
     return after
   })
 }
 
-/** A batch with every status it has had. Any signed-in staff member of the organization may read it. */
-export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: string): Promise<BatchView & { history: BatchHistoryEntry[] }> {
+/**
+ * A batch with where it is held now and every status it has had (AC-15: located). For whoever may create batches:
+ * the history names people and reasons (security review L4).
+ */
+export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: string): Promise<BatchView & { holdings: BatchHoldingRow[]; history: BatchHistoryEntry[] }> {
+  if (!canReadBatch(c.access)) throw new InventoryError(403, 'not_permitted')
   return withTenant(deps.sql, c.organizationId, async (t) => {
     const batch = await loadBatch(t, batchId)
-    const history = await t`select from_status, to_status, changed_by, reason, to_char(changed_at at time zone 'UTC', ${ISO}) as changed_at
+    const history = await t`select from_status, to_status, changed_by, reason, reference, credential_ids,
+        to_char(changed_at at time zone 'UTC', ${ISO}) as changed_at
       from stock_batch_status_changes where batch_id = ${batch.id} order by changed_at, id`
     return {
       ...batch,
+      holdings: await holdingsOf(t, batch.id),
       history: history.map((h) => ({
         fromStatus: (h.from_status as BatchStatus | null) ?? null,
         toStatus: h.to_status as BatchStatus,
         changedBy: (h.changed_by as string | null) ?? null,
         reason: (h.reason as string | null) ?? null,
+        reference: (h.reference as string | null) ?? null,
+        credentialIds: (h.credential_ids as string[] | null) ?? null,
         changedAt: h.changed_at as string,
       })),
     }

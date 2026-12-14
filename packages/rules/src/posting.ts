@@ -129,6 +129,8 @@ export function postingProblems(doc: StockDocument, facts: PostingFacts, at: Dat
     if (!batch) problems.push({ code: 'batch_unknown', line })
     if (!location || !batch) return
     if (location.kind === 'In transit') problems.push({ code: 'location_not_allowed', line })
+    // Stock leaves a quarantine location only by a release, by the pharmacist in charge (reviews of Step 2.5 PR A).
+    else if (doc.kind === 'adjustment' && location.kind === 'Quarantine') problems.push({ code: 'location_not_allowed', line })
     else if (doc.kind === 'sale') {
       if (!location.sellable) problems.push({ code: 'location_not_allowed', line })
       else if (!batchSellable(batch, at)) problems.push({ code: 'batch_not_sellable', line })

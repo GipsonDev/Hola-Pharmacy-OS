@@ -76,29 +76,37 @@
 - **Batches:** a batch is a product's manufacturer batch number and expiry, organization-wide, with no cost until goods receipts (Phase 3).
   - Created by an approver (Owner, General Manager, Superintendent / PIC) or an Inventory Officer.
   - One batch per product and number: the same number and expiry again returns the batch; the same number with another expiry is refused (`batch_expiry_mismatch`).
-  - A batch's product, number and expiry never change, and a new batch starts Available (migration 0025).
+  - A batch's product (of its own organization), number and expiry never change, and a new batch starts Available (migration 0025).
 - **Batch status is organization-wide** and moves only as allowed (`batchMoveAllowed`, enforced by the database):
   - Available → Quarantined, Suspended, Recalled or Damaged;
   - Quarantined → Available, Recalled or Damaged;
   - Suspended → Available or Recalled;
   - Recalled and Damaged are final (the recall workflow, Phase 3, handles what follows).
-- **Who may change it** (`canChangeBatchStatus`):
-  - **Quarantine, suspend or damage:** whoever may hold stock at a premises holding the batch (an approver or Inventory Officer there), or the Owner.
-  - **Recall:** the Owner, or the Superintendent / PIC at a premises holding it.
+- **Who may change it** (`canChangeBatchStatus`; narrowed after the reviews):
+  - **Block (quarantine, suspend, damage) or recall the whole batch:** the Owner, or the Superintendent / PIC at a premises holding it. Anyone else with a doubt about stock at their premises moves it to a quarantine location.
   - **Release or un-suspend:** the pharmacist in charge (Superintendent / PIC role there AND their own valid, verified Pharmacist credential recorded there) at **every** premises holding stock of it, or at some premises if none holds it. The database checks this too.
-  - To block stock at one premises only, move it to a quarantine location.
-  - Every change names who and why (3–200 characters), names the status the user saw (a stale form is refused), and is kept in `stock_batch_status_changes` with its time, so sync replay can later judge whether a batch was sellable when a sale happened.
-- **Releasing stock from a quarantine location** (a `release` posting) needs the pharmacist in charge at that premises with their own credential there (`canReleaseStock`); the role alone is not enough (non-negotiable 6).
-- **Opening stock** (owner's review of PR #37): once per batch and location, unless that posting was reversed, and never at a premises after its first sale. Enforced in `post_stock` after the balances are locked, so two at once cannot both pass (error `opening_stock_not_allowed`).
+  - **Warehouses:** a batch with stock at a warehouse is not unblocked until warehouses have a responsible pharmacist.
+- **How a status changes:**
+  - Only through the database function `change_batch_status`, which always names the actor (never a stale one), the status the user saw (a stale form is refused, `batch_changed`), a reason (3–200 characters) and, for a recall or regulator notice, its reference.
+  - A repeat of the same change by the same person returns the batch as it is.
+  - Every change is kept in `stock_batch_status_changes` with its time; an unblock also records the actor's valid Pharmacist credentials at the premises holding the batch then.
+  - Batches that existed before 0025 start their history with a row marked as such.
+- **Stock leaves a quarantine location only by a release**, by the pharmacist in charge at that premises with their own credential there (`canReleaseStock`), checked in the API and in `post_stock`, and only for an Available, unexpired batch.
+  - Reversing a quarantine posting counts as a release, with the same checks.
+  - No adjustment is accepted in a quarantine location.
+  - Nothing is released at a warehouse yet.
+- **Opening stock** (owner's review of PR #37): once per batch and location, unless that posting was reversed, and never at a premises after its first sale, a recorded offline sale included. Opening stock takes the premises' lock alone and sales share it, so the two never pass each other (error `opening_stock_not_allowed`).
+- **Locks:** a posting or reversal locks the batches it touches (then the balances), so a batch's status cannot change underneath.
 - **Inventory** (`GET /v1/inventory/premises/:id`, any staff member who may view the premises): every balance by batch and location, with the five columns of V2.1 §12. Physical = Available + Reserved + Quarantined + Expired on every row (`locationBuckets`, AC-07):
-  - stock in a quarantine location is Quarantined;
+  - stock in a quarantine location is Quarantined (expired stock there too, for now: a pharmacist question);
   - a blocked batch is Quarantined everywhere;
   - an expired batch is Expired;
   - a negative balance shows physical 0 (an exception to resolve, §7.4).
 - **Routes** (`/v1/inventory`):
-  - batches: create, read with history, change status;
+  - batches: create; read with where it is held, with quantities, and its history (for whoever may create batches); change status;
   - stock documents through the posting service: opening stock, adjustment, quarantine, release, and the reversal of a posting.
 
-  Receipts (Phase 3) and sales (Phase 4) are not posted here.
-- **Audit:** `inventory.batch_created`, `inventory.batch_status_changed` (with the premises holding it), `inventory.posted`, `inventory.reversed`.
-- **Known limit:** as for range entries (0022), the database takes the actor of a status change from the `status_changed_by` the change names; the API always sets it.
+  Receipts (Phase 3) and sales (Phase 4) are not posted here. A repeat of a posting is answered only to someone who may post it.
+- **Audit:** `inventory.batch_created`, `inventory.batch_status_changed` (with the reference and where it was held, with quantities), `inventory.posted`, `inventory.reversed`.
+- **AC-15 (recall), partly:** a batch is blocked across premises and located (holdings with quantities, kept in the audit at the change), and a notice reference is recorded. The resolution workflow (returns, disposal, reconciling quantities) is Phase 3.
+- **Known limit:** an actor's Active status is read without locking the user row, so a change racing a suspension can commit (security review L3).
