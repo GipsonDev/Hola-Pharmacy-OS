@@ -38,7 +38,7 @@ export const BATCH_STATUS_LABELS: Readonly<Record<BatchStatus, Label>> = {
   Available: { en: 'Available', sw: 'Inapatikana' },
   Quarantined: { en: 'Quarantined', sw: 'Imetengwa (karantini)' },
   Suspended: { en: 'Suspended', sw: 'Imesimamishwa' },
-  Recalled: { en: 'Recalled', sw: 'Imerejeshwa kwa amri (recall)' },
+  Recalled: { en: 'Recalled', sw: 'Imeondolewa sokoni (recall)' },
   Damaged: { en: 'Damaged', sw: 'Imeharibika' },
 }
 

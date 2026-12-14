@@ -95,17 +95,17 @@ describe('the Stock screen (AC-07)', () => {
     expect(within(hidden).queryByRole('button')).toBeNull()
   })
 
-  it('filters by location and to blocked or expired stock', async () => {
+  it('filters by location and to stock that is not sellable', async () => {
     signedInAs(gm())
     stockApi()
     credentialsOf('gm1', [])
     await open('/inventory')
     await rowOf('B-OK')
-    fireEvent.click(screen.getByLabelText('Blocked or expired only'))
+    fireEvent.click(screen.getByLabelText('Not sellable only'))
     expect(screen.queryByText('B-OK')).toBeNull()
     expect(screen.getByText('B-EXP')).toBeTruthy()
     expect(screen.getByText('B-Q')).toBeTruthy()
-    fireEvent.click(screen.getByLabelText('Blocked or expired only'))
+    fireEvent.click(screen.getByLabelText('Not sellable only'))
     fireEvent.change(screen.getByLabelText('Location'), { target: { value: QUAR.id } })
     expect(screen.queryByText('B-OK')).toBeNull()
     expect(screen.getByText('B-Q')).toBeTruthy()
@@ -179,6 +179,17 @@ describe('releasing stock from quarantine (the pharmacist in charge, decided 14 
     })
   })
 
+  it('a blocked batch is released only once it is Available again; a recalled one never goes back on sale (compliance check of C1)', async () => {
+    signedInAs(pic())
+    stockApi([row(6, 'B-SUSP', '2099-01-31', QUAR, b(3, 0, 0, 3, 0), 'Quarantined'), row(7, 'B-REC', '2099-01-31', QUAR, b(2, 0, 0, 2, 0), 'Recalled')])
+    credentialsOf('ph1', [credential(true)])
+    await open('/inventory')
+    expect(await within(await rowOf('B-SUSP')).findByText('The batch is Quarantined: make it Available on the batch page first')).toBeTruthy()
+    expect((within(await rowOf('B-SUSP')).getByRole('button', { name: 'Release' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(await rowOf('B-REC')).getByText('Recalled, damaged or expired: this stock does not go back on sale')).toBeTruthy()
+    expect((within(await rowOf('B-REC')).getByRole('button', { name: 'Release' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('a General Manager has no Release button', async () => {
     signedInAs(gm())
     stockApi()
@@ -228,7 +239,7 @@ describe('the batch page', () => {
     routes[`${I}/batches/${batchId(4)}/status`] = () => json(200, { batch: { ...detail(), status: 'Recalled' }, replayed: false })
     await open(`/inventory/batches/${batchId(4)}`)
     fireEvent.change(await screen.findByLabelText('New status'), { target: { value: 'Available' } })
-    expect(await screen.findByText('Needs your verified Pharmacist credential at this premises')).toBeTruthy()
+    expect(await screen.findByText('Needs the pharmacist in charge, with a verified Pharmacist credential, at every premises holding this batch')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Change status' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(screen.getByLabelText('New status'), { target: { value: 'Recalled' } })
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Manufacturer recall' } })

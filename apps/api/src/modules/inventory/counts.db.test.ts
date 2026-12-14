@@ -141,6 +141,29 @@ describe('AC-14: a blind count, enforced in the API', () => {
     await act('gm', sheet.id, 'reject', { reason: 'Test sheet only' })
   })
 
+  it('a counted location below zero is still listed, locked, on the batch page, as on the inventory read (PR C1 check, L1)', async () => {
+    const { location, batches } = await stocked([2])
+    const sheet = (await open('io', location)).json() as Count
+    // An offline sale of 3 synced while the sheet is open: the balance goes to -1.
+    const soldAt = new Date(Date.now() - 1000).toISOString()
+    const [term] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by) values (${ids.org!}, ${ids.one!}, ${'R' + randomUUID().slice(0, 4)}, 'Counter', ${ids.user_gm!}) returning id`
+    const event = randomUUID()
+    await owner`insert into offline_sync_events (event_id, organization_id, terminal_id, sequence, schema_version, event_type, payload, status, outcome,
+        premises_id, actor_user_id, occurred_at, synced_by_user_id)
+      values (${event}, ${ids.org!}, ${term!.id}, 1, 1, 'sale.committed', '{}'::jsonb, 'pending', '{}'::jsonb, ${ids.one!}, ${ids.user_io!}, ${soldAt}, ${ids.user_io!})`
+    await withTenant(owner, ids.org!, (t) => t`select * from post_stock(${event}, 'sale', 'SALE-OFFLINE', ${ids.user_io!}, null, ${soldAt}, true,
+      ${JSON.stringify([{ movement_type: 'sale', location_id: location, batch_id: batches[0]!, quantity: -3 }])}::jsonb)`)
+    type Holdings = { holdings: Array<{ locationId: string; onHand: number | null; hiddenForCount: boolean }> }
+    const counter = (await call('GET', `${I}/batches/${batches[0]!}`, { jar: jars.io! })).json() as Holdings
+    expect(counter.holdings.filter((h) => h.locationId === location)).toEqual([expect.objectContaining({ onHand: null, hiddenForCount: true })])
+    const stock = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.io! })).json() as { rows: Array<{ location: { id: string }; batch: { id: string }; hiddenForCount: boolean }> }
+    expect(stock.rows.filter((r) => r.location.id === location && r.batch.id === batches[0]).map((r) => r.hiddenForCount)).toEqual([true])
+    await act('io', sheet.id, 'cancel', { reason: 'Test sheet only' })
+    // Not counting any more: a balance below zero is not a holding on the batch page.
+    const after = (await call('GET', `${I}/batches/${batches[0]!}`, { jar: jars.io! })).json() as Holdings
+    expect(after.holdings.filter((h) => h.locationId === location)).toEqual([])
+  })
+
   it('a cancelled sheet stays blind to everyone; a rejected one to whoever took part (reviews of PR B)', async () => {
     const { location, batches } = await stocked([9])
     const sheet = (await open('io', location)).json() as Count

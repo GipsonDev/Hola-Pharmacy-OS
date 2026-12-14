@@ -221,11 +221,23 @@ export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: strin
       // Stock at the premises the caller may see; the Owner sees every premises and warehouse (compliance N2).
       // ... and never the quantity at a location the caller is counting (blind count, Step 2.5 PR B): listed, locked,
       // as on the inventory screen (Step 2.5 PR C1).
+      // A counted location is listed whenever the inventory read lists it (any balance or reservation, below zero
+      // too), so the two reads together never tell a counter its sign (security check of PR C1, L1).
       holdings: await (async () => {
         const counting = await locationsHiddenFrom(t, c.access)
-        return (await holdingsOf(t, batch.id))
+        const rows = await t`select l.premises_id, l.warehouse_id, l.id, l.name, b.on_hand from stock_balances b join stock_locations l on l.id = b.location_id
+          where b.batch_id = ${batch.id} and (b.on_hand <> 0 or b.reserved <> 0) order by l.premises_id nulls last, l.name`
+        return rows
+          .map((r) => ({
+            premisesId: (r.premises_id as string | null) ?? null,
+            warehouseId: (r.warehouse_id as string | null) ?? null,
+            locationId: r.id as string,
+            locationName: r.name as string,
+            onHand: Number(r.on_hand),
+          }))
           .filter((h) => (h.premisesId ? canViewPremises(c.access, h.premisesId) : c.roles.includes('Owner')))
-          .map((h) => (counting.has(h.locationId) ? { ...h, onHand: null, hiddenForCount: true } : { ...h, hiddenForCount: false }))
+          .filter((h) => counting.has(h.locationId) || h.onHand > 0)
+          .map((h): BatchHoldingView => (counting.has(h.locationId) ? { ...h, onHand: null, hiddenForCount: true } : { ...h, hiddenForCount: false }))
       })(),
       history: history.map((h) => ({
         fromStatus: (h.from_status as BatchStatus | null) ?? null,

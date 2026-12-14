@@ -151,11 +151,20 @@ function StockTable({ premisesId }: { premisesId: string }) {
           <tbody>
             {rows.map((r) => {
               const key = `${r.batch.id}:${r.location.id}`
-              const blocked = r.batch.status !== 'Available' || expiryState(r.batch.expiry, darToday()) === 'expired'
+              const final = r.batch.status === 'Recalled' || r.batch.status === 'Damaged' || expiryState(r.batch.expiry, darToday()) === 'expired'
+              const blocked = final || r.batch.status !== 'Available'
               const physical = r.buckets?.physical ?? 0
               const showQuarantine = canQuarantine && !r.hiddenForCount && r.location.kind !== 'Quarantine' && physical > 0
               const showRelease = isPic && !r.hiddenForCount && r.location.kind === 'Quarantine' && physical > 0
-              const why = showRelease && !mayRelease ? t('inventory.needsCredential') : showRelease && blocked ? t('inventory.blockedBatch') : null
+              const why = !showRelease
+                ? null
+                : !mayRelease
+                  ? t('inventory.needsCredential')
+                  : final
+                    ? t('inventory.finalBatch')
+                    : blocked
+                      ? t('inventory.blockedBatch', { status: labels.batchStatus(r.batch.status) })
+                      : null
               return (
                 <Rows key={key}>
                   <tr>
@@ -235,7 +244,7 @@ function StockTable({ premisesId }: { premisesId: string }) {
                       </td>
                     ) : null}
                   </tr>
-                  {acting?.key === key ? (
+                  {acting?.key === key && !r.hiddenForCount ? (
                     <tr>
                       <td colSpan={anyActions ? 10 : 9}>
                         <MoveForm
@@ -329,7 +338,7 @@ export function BatchScreen({ batchId }: { batchId: string }) {
   const premisesName = (id: string | null) => (id ? (options.find((p) => p.id === id)?.name ?? '—') : t('inventory.warehouse'))
   return (
     <div className="grid gap-5">
-      <Section title={t('inventory.batchTitle', { number: b.batchNumber })} {...(product.data ? { intro: `${product.data.genericName} ${product.data.strength ?? ''}` } : {})}>
+      <Section title={t('inventory.batchTitle', { number: b.batchNumber })} {...(product.data ? { intro: `${product.data.genericName} ${product.data.strength ?? ''}${product.data.demo ? ` · ${t('inventory.demo')}` : ''}` } : {})}>
         <dl className="grid gap-2 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-xs text-muted-foreground">{t('inventory.expiry')}</dt>
@@ -340,7 +349,7 @@ export function BatchScreen({ batchId }: { batchId: string }) {
           <div>
             <dt className="text-xs text-muted-foreground">{t('inventory.status')}</dt>
             <dd>
-              <Badge tone={b.status === 'Available' ? 'good' : 'bad'}>{labels.batchStatus(b.status)}</Badge>
+              <Badge tone={b.status !== 'Available' ? 'bad' : expiryState(b.expiry, darToday()) === 'expired' ? 'neutral' : 'good'}>{labels.batchStatus(b.status)}</Badge>
               {b.statusChangedAt ? <span className="ml-1 text-xs text-muted-foreground">{t('inventory.since', { when: darTime(b.statusChangedAt) })}</span> : null}
               {b.statusReason ? <span className="block text-xs">{b.statusReason}</span> : null}
             </dd>
@@ -449,7 +458,7 @@ function StatusChange({ batch }: { batch: BatchDetail }) {
   const offered = choices.filter((c) => c.offered)
   if (offered.length === 0) return null
   const chosen = choices.find((c) => c.to === to)
-  const blockedWhy = chosen && !chosen.allowed ? t('inventory.needsCredential') : null
+  const blockedWhy = chosen && !chosen.allowed ? t('inventory.needsCredentialEverywhere') : null
   return (
     <Section title={t('inventory.changeStatus')} intro={t('inventory.changeIntro')}>
       <form className="grid gap-3 sm:grid-cols-3" onSubmit={onSubmit(() => change.mutate(undefined))}>
@@ -571,6 +580,7 @@ function OpeningStockForm({ premisesId }: { premisesId: string }) {
                     }}
                   >
                     {p.genericName} {p.strength ?? ''}
+                    {p.demo ? <Badge className="ml-1">{t('inventory.demo')}</Badge> : null}
                   </Button>
                 </li>
               ))}
@@ -580,7 +590,10 @@ function OpeningStockForm({ premisesId }: { premisesId: string }) {
         {product ? (
           <form className="grid gap-3 sm:grid-cols-3" onSubmit={onSubmit(() => post.mutate(undefined))}>
             <Field id="open-batch" label={t('inventory.batchNumber')} required maxLength={40} value={batchNumber} onChange={(e) => setBatchNumber(e.target.value)} />
-            <Field id="open-expiry" label={t('inventory.expiry')} type="date" required value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+            <div className="grid gap-1">
+              <Field id="open-expiry" label={t('inventory.expiry')} type="date" required value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+              {expiry && expiryState(expiry, darToday()) === 'expired' ? <p className="text-xs text-[#b75000]">{t('inventory.pastExpiry')}</p> : null}
+            </div>
             <SelectField id="open-location" label={t('inventory.location')} required value={locationId} onChange={(e) => setLocationId(e.target.value)}>
               <option value="">{t('inventory.choose')}</option>
               {(locations.data ?? [])
