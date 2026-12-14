@@ -505,6 +505,27 @@ export async function stocks(t: TransactionSql, premisesId: string, productId: s
   return { inAssortment: active, rangeAuthorizedVersion: active && r!.authorized_version !== null ? Number(r!.authorized_version) : null }
 }
 
+/** stocks() for several products in one query (sync replay, Step 2.4 PR B security review M3). Absent products are not stocked. */
+export async function stocksOf(
+  t: TransactionSql,
+  premisesId: string,
+  productIds: ReadonlyArray<string>,
+): Promise<Map<string, { inAssortment: boolean; rangeAuthorizedVersion: number | null }>> {
+  const rows = productIds.length
+    ? await t`select a.product_id, a.active, rv.version as authorized_version from premises_assortments a
+        left join regulatory_rule_versions rv on rv.id = a.authorized_rule_version_id
+        where a.premises_id = ${premisesId} and a.product_id = any(${productIds as string[]}::uuid[])`
+    : []
+  const found = new Map(rows.map((r) => [r.product_id as string, r]))
+  return new Map(
+    productIds.map((id) => {
+      const r = found.get(id)
+      const active = r?.active === true
+      return [id, { inAssortment: active, rangeAuthorizedVersion: active && r!.authorized_version !== null ? Number(r!.authorized_version) : null }]
+    }),
+  )
+}
+
 // ---------------------------------------------------------------- prices
 
 export type PriceList = {

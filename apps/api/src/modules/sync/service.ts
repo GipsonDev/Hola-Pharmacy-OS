@@ -1,5 +1,5 @@
 import type { Premises, ProfessionalCredential, SaleCommittedV1 } from '@hola/domain'
-import { checkSaleActor, premisesActivationIssues, type ActorFacts } from '@hola/rules'
+import { checkSaleActor, premisesActivationIssues, saleLineIssues, type ActorFacts, type SaleLineFacts } from '@hola/rules'
 import type { SequenceFacts, SyncStore } from './store.ts'
 
 /**
@@ -34,13 +34,17 @@ export type SaleContext = {
   /** The premises' named PIC as they are now (null if none is named). */
   pic: ActorFacts | null
   actor: ActorFacts
+  /** Each line's product and batch as the server knows them now, in line order (Step 2.4 PR B). */
+  lineFacts: ReadonlyArray<SaleLineFacts>
   now: Date
 }
 
 /**
  * Decide what happens to a replayed sale. Rejected: it cannot belong here at all (another
  * terminal or premises, an actor from another organization). Review required: it happened at
- * the counter but something is doubtful. Eligibility, batch and stock checks follow in Phase 4.
+ * the counter but something is doubtful. Each line's product and batch are re-checked (saleLineIssues, Step 2.4
+ * PR B): dated facts at the time of the sale, the rest as they are now; any issue sends the sale to review, never
+ * rejected. Price and stock checks, and posting the sale to the ledger, follow in Phase 4/5.
  */
 export function decideSale(event: SaleCommittedV1, ctx: SaleContext, seq: SequenceFacts): SyncOutcome {
   if (event.terminalId !== ctx.terminalId) return { status: 'rejected', reasons: ['Event terminal does not match the authenticated device'] }
@@ -64,6 +68,12 @@ export function decideSale(event: SaleCommittedV1, ctx: SaleContext, seq: Sequen
 
   const gate = premisesActivationIssues(ctx.premises, ctx.credentials, ctx.pic, ctx.now)
   if (gate.length) review.push(`Not ready to sell: ${gate.join('; ')}`)
+  if (ctx.premises) {
+    const facts = { premisesCategory: ctx.premises.category, occurredAt: new Date(event.occurredAt), replayedAt: ctx.now }
+    event.lines.forEach((line, i) => {
+      for (const issue of saleLineIssues(line, ctx.lineFacts[i] ?? { product: undefined, batch: undefined }, facts)) review.push(`Line ${i + 1}: ${issue}`)
+    })
+  }
   const lineTotal = event.lines.reduce((sum, l) => sum + l.unitPrice * l.packQuantity, 0)
   if (event.total !== lineTotal - event.discount) review.push('Line totals do not match the sale total')
 

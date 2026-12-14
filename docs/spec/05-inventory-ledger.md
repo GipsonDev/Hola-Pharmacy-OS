@@ -60,4 +60,13 @@
 - **Batches:** a batch's product, number and expiry never change once created; the API may change only its status (Step 2.5). Batches are never deleted.
 - **Audit (AC-27):** `inventory.posted` and `inventory.reversed` (with the reason), entity `stock_posting`, written in the same transaction.
 - **Projection:** a property test posts random receipts, sales, moves and reversals and checks that every balance equals the sum of its movements and `stock_balance_drift` is empty.
-- **Not yet:** routes (each document's route comes with the step that owns it: counts in Step 2.5, receipts in Phase 3, sales in Phase 4); the nightly ledger check and sync replay's product check (PR B).
+- **Not yet:** routes (each document's route comes with the step that owns it: counts in Step 2.5, receipts in Phase 3, sales in Phase 4).
+
+## As built (Phase 2 Step 2.4 PR B, decided 14 Dec 2026)
+
+- **Nightly ledger check:** `pnpm --filter @hola/api ledger:check`, run from cron or a systemd timer (no job queue yet; ADR 0001 note; docs/operations/ledger-check.md).
+  - Each organization is checked through `withTenant()` for drift (`stock_balance_drift`) and negative balances (`negative_stock_exceptions`), as the jobs' own login role. That role is a member of `hola_app` and `hola_jobs`, never BYPASSRLS.
+  - `hola_jobs` may only list organization ids (`ledger_check_organizations()`, migration 0024). The API's role cannot.
+  - Each run is recorded in `ledger_check_runs` (append-only: ok, problems with counts, or failed).
+  - Problems are logged as errors with counts only. The exit code is 0 for ok, 1 for problems, 2 for failed.
+- **Sync replay** re-checks each replayed sale line's product and batch (spec 09, "As built (Step 2.4 PR B)").

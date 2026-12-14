@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { offlineEvent, UUID_PATTERN, type Premises, type ProfessionalCredential } from '@hola/domain'
-import type { ActorFacts } from '@hola/rules'
+import type { ActorFacts, SaleLineFacts } from '@hola/rules'
 import { processSaleEvent } from './service.ts'
 import type { SyncStore } from './store.ts'
 
@@ -20,6 +20,8 @@ export type SyncCaller = {
   loadPremises(premisesId: string): Promise<Premises | undefined>
   loadCredentials(premisesId: string): Promise<ProfessionalCredential[]>
   loadActor(actorUserId: string, occurredAt: string): Promise<ActorFacts>
+  /** What the server knows now about each line's product (at this premises) and batch, in line order (Step 2.4 PR B). */
+  loadSaleLineFacts(premisesId: string, lines: ReadonlyArray<{ productId: string; batchId: string }>): Promise<SaleLineFacts[]>
 }
 /** Kept for older imports. */
 export type Caller = SyncCaller
@@ -71,6 +73,8 @@ export const syncRoutes: FastifyPluginAsync<{ deps: SyncDeps }> = async (app, { 
           // The named PIC as they are now: still Active and holding the PIC role there (review of Step 1.6).
           pic: premises?.picUserId ? await caller.loadActor(premises.picUserId, now.toISOString()) : null,
           actor: await caller.loadActor(event.actorUserId, event.occurredAt),
+          // Each line's product and batch as the server knows them, at the terminal's premises (Step 2.4 PR B).
+          lineFacts: await caller.loadSaleLineFacts(caller.terminalPremisesId, event.lines),
           now,
         },
         deps.store,

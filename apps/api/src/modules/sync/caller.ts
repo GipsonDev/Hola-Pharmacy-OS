@@ -1,5 +1,7 @@
 import type { FastifyRequest } from 'fastify'
-import type { Sql } from '@hola/db'
+import { withTenant, type Sql } from '@hola/db'
+import { saleProductFacts } from '../catalogue/sale-facts.ts'
+import { batchFacts } from '../inventory/batches.ts'
 import { syncLoaders } from './repository.ts'
 import type { SyncCaller } from './routes.ts'
 
@@ -23,6 +25,14 @@ export function syncCallerFromRequest(sql: Sql) {
       loadPremises: (premisesId) => loaders.premises(org, premisesId),
       loadCredentials: (premisesId) => loaders.credentials(org, premisesId),
       loadActor: (actorUserId, occurredAt) => loaders.actor(org, actorUserId, occurredAt),
+      // From the catalogue and inventory modules' services: sync never reads their tables (Step 2.4 PR B).
+      loadSaleLineFacts: (premisesId, lines) =>
+        // One tenant transaction, a fixed number of queries per event (security review M3).
+        withTenant(sql, org, async (t) => {
+          const products = await saleProductFacts(t, premisesId, lines.map((l) => l.productId))
+          const batches = await batchFacts(t, lines.map((l) => l.batchId))
+          return lines.map((l) => ({ product: products.get(l.productId), batch: batches.get(l.batchId) }))
+        }),
     }
   }
 }

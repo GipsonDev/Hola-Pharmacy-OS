@@ -6,7 +6,7 @@ import * as authSchema from './auth-schema.ts'
 export * as schema from './schema.ts'
 export * as authSchema from './auth-schema.ts'
 export { migrate, migrationChecksum } from './migrate.ts'
-export { ensureApiLoginRole } from './roles.ts'
+export { ensureApiLoginRole, ensureJobsLoginRole } from './roles.ts'
 export { breakGlassUnlockOwner } from './break-glass.ts'
 
 export type Sql = postgres.Sql

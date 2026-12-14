@@ -255,6 +255,17 @@ export const stockBalances = pgTable(
   (t) => [primaryKey({ columns: [t.locationId, t.batchId] })],
 )
 
+// 0024: each nightly check of one organization's ledger (drift and negative balances); never changed or deleted
+export const ledgerCheckRuns = pgTable('ledger_check_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }).notNull().defaultNow(),
+  status: text('status').$type<'ok' | 'problems' | 'failed'>().notNull(),
+  driftCount: integer('drift_count'),
+  negativeCount: integer('negative_count'),
+})
+
 export const offlineSyncEvents = pgTable(
   'offline_sync_events',
   {
