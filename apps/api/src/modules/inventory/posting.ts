@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { UUID_PATTERN, type AppRole } from '@hola/domain'
-import { canPostStock, movementLines, postingProblems, type PlacedLine, type PostingFacts, type StockDocument } from '@hola/rules'
+import { canPostStock, canReleaseStock, movementLines, postingProblems, type PlacedLine, type PostingFacts, type StockDocument } from '@hola/rules'
 import { withTenant, type Sql, type TransactionSql } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
+import { credentialFactsOf } from '../credentials/service.ts'
 
 /**
  * The posting service (Phase 2 Step 2.4, spec §7.1): the ONLY code that writes the stock ledger. It checks a
@@ -97,7 +98,10 @@ function refused(e: unknown): never {
     case 'HLR01':
       throw new InventoryError(409, 'reversal_not_allowed')
     case 'HLT01':
+    case 'HLA01': // professional authority missing (migration 0025)
       throw new InventoryError(403, 'not_permitted')
+    case 'HLO01': // opening stock: once per batch and location, before the premises' first sale (0025)
+      throw new InventoryError(409, 'opening_stock_not_allowed')
     case '22003': // a balance would overflow a Postgres integer
       throw new InventoryError(400, 'quantity_invalid')
     case '40P01': // deadlock, serialization failure: nothing was posted; the same request may be sent again
@@ -111,8 +115,8 @@ function refused(e: unknown): never {
 type LocationRow = { id: string; kind: string; sellable: boolean; premisesId: string | null; warehouseId: string | null }
 
 /**
- * The locations and batches a document names, as this organization sees them (row-level security). Read FOR
- * SHARE: a recall or quarantine of a batch cannot commit between this check and the posting (security review M5).
+ * The locations and batches a document names, as this organization sees them (row-level security). Locations are
+ * read FOR SHARE; the batches are locked by post_stock, which checks a released batch again (Step 2.5 reviews).
  */
 async function factsFor(t: TransactionSql, doc: StockDocument) {
   const locationIds = [...new Set(doc.kind === 'quarantine' || doc.kind === 'release' ? [doc.from, doc.to] : doc.lines.map((l) => l.locationId))].filter(isUuid)
@@ -126,7 +130,8 @@ async function factsFor(t: TransactionSql, doc: StockDocument) {
         warehouseId: r.warehouse_id as string | null,
       })) as LocationRow[])
     : []
-  const batches = batchIds.length ? await t`select id, status, expiry::text as expiry from stock_batches where id = any(${batchIds}::uuid[]) order by id for share` : []
+  // Not locked here: post_stock locks the batches itself and checks a released batch again once they are locked.
+  const batches = batchIds.length ? await t`select id, status, expiry::text as expiry from stock_batches where id = any(${batchIds}::uuid[])` : []
   const facts: PostingFacts = {
     locations: new Map(locations.map((l) => [l.id, { kind: l.kind, sellable: l.sellable, site: (l.premisesId ?? l.warehouseId)! }])),
     batches: new Map(batches.map((b) => [b.id as string, { status: b.status, expiry: b.expiry as string }])),
@@ -182,11 +187,18 @@ export async function postStock(deps: InventoryDeps, c: Caller, input: PostingRe
   return withTenant(deps.sql, c.organizationId, async (t) => {
     const [prior] = await t`select id from stock_postings where idempotency_key = ${req.idempotencyKey}`
     let premisesId: string | null = null
-    if (!prior) {
+    {
+      // A repeat skips the business checks (the original outcome stands) but never the caller's permission
+      // (security review of Step 2.5 PR A, L5).
       const { facts, locations } = await factsFor(t, doc)
-      const problem = postingProblems(doc, facts, new Date())[0]
+      const problem = prior ? undefined : postingProblems(doc, facts, new Date())[0]
       if (problem) throw new InventoryError(400, problem.code, problem.line)
-      if (![...locations.values()].every((l) => canPostStock(c.access, doc.kind, l.premisesId))) throw new InventoryError(403, 'not_permitted')
+      if (doc.kind === 'release') {
+        // Out of quarantine into sellable stock: the pharmacist in charge there, with their own credential (Step 2.5).
+        const [{ day }] = (await t`select app_business_day()::text as day`) as unknown as [{ day: string }]
+        const credentials = await credentialFactsOf(t, c.userId)
+        if (![...locations.values()].every((l) => l.premisesId !== null && canReleaseStock(c.access, credentials, l.premisesId, day))) throw new InventoryError(403, 'not_permitted')
+      } else if (![...locations.values()].every((l) => canPostStock(c.access, doc.kind, l.premisesId))) throw new InventoryError(403, 'not_permitted')
       premisesId = locations.get(firstLocation(doc) ?? '')?.premisesId ?? null
     }
     const reason = 'reason' in doc ? doc.reason.trim() : null
@@ -237,10 +249,14 @@ export async function reverseStock(
       await t`select distinct l.premises_id from inventory_movements m join stock_locations l on l.id = m.location_id
         where m.posting_id = ${req.postingId} order by l.premises_id`
     ).map((l) => (l.premises_id as string | null) ?? null)
-    if (!prior) {
-      if (original.document_type === 'sale') throw new InventoryError(409, 'reversal_not_allowed')
-      if (!touched.every((p) => canPostStock(c.access, 'reversal', p))) throw new InventoryError(403, 'not_permitted')
-    }
+    if (!prior && original.document_type === 'sale') throw new InventoryError(409, 'reversal_not_allowed')
+    if (original.document_type === 'quarantine') {
+      // Reversing a quarantine puts stock back into sellable stock: a release, by the pharmacist in charge there
+      // (reviews of Step 2.5 PR A, H1; the database checks it too). Never at a warehouse.
+      const [{ day }] = (await t`select app_business_day()::text as day`) as unknown as [{ day: string }]
+      const credentials = await credentialFactsOf(t, c.userId)
+      if (!touched.every((p) => p !== null && canReleaseStock(c.access, credentials, p, day))) throw new InventoryError(403, 'not_permitted')
+    } else if (!touched.every((p) => canPostStock(c.access, 'reversal', p))) throw new InventoryError(403, 'not_permitted')
     let r
     try {
       ;[r] = await t`select posting_id, replayed from reverse_stock_posting(${req.idempotencyKey}, ${req.postingId}, ${c.userId}, ${reason})`

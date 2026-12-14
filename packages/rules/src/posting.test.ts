@@ -100,6 +100,11 @@ describe('postingProblems', () => {
     expect(codes({ kind: 'purchase_receipt', lines: [{ batchId: 'ok', locationId: 'nope', quantity: 1 }] })).toEqual(['location_unknown'])
   })
 
+  it('no adjustment in a quarantine location: stock leaves it only by a release (Step 2.5 reviews)', () => {
+    expect(codes({ kind: 'adjustment', reason: 'Recount', lines: [{ batchId: 'ok', locationId: 'quar', quantity: -1 }] })).toEqual(['location_not_allowed'])
+    expect(codes({ kind: 'adjustment', reason: 'Recount', lines: [{ batchId: 'ok', locationId: 'quar', quantity: 1 }] })).toEqual(['location_not_allowed'])
+  })
+
   it('stock is never received into an in-transit location', () => {
     expect(codes({ kind: 'purchase_receipt', lines: [{ batchId: 'ok', locationId: 'transit', quantity: 1 }] })).toEqual(['location_not_allowed'])
     expect(codes({ kind: 'opening_stock', lines: [{ batchId: 'ok', locationId: 'transit', quantity: 1 }] })).toEqual(['location_not_allowed'])
@@ -137,7 +142,7 @@ describe('postingProblems', () => {
 describe('canPostStock: who may post each document (decided 14 Dec 2026)', () => {
   const at = (role: string, premisesId: string | null) => ({ userId: 'u', assignments: [{ role: role as never, premisesId }] })
   it('approvers adjust, open stock, release and reverse at their own premises; the Owner anywhere', () => {
-    for (const kind of ['adjustment', 'opening_stock', 'release', 'reversal'] as const) {
+    for (const kind of ['adjustment', 'opening_stock', 'reversal'] as const) {
       expect([kind, canPostStock(at('General Manager', 'p1'), kind, 'p1')]).toEqual([kind, true])
       expect([kind, canPostStock(at('Superintendent / PIC', 'p1'), kind, 'p1')]).toEqual([kind, true])
       expect([kind, canPostStock(at('Owner', null), kind, 'p1')]).toEqual([kind, true])
@@ -145,6 +150,11 @@ describe('canPostStock: who may post each document (decided 14 Dec 2026)', () =>
       expect([kind, canPostStock(at('Inventory Officer', 'p1'), kind, 'p1')]).toEqual([kind, false])
       expect([kind, canPostStock(at('Cashier', 'p1'), kind, 'p1')]).toEqual([kind, false])
     }
+  })
+
+  it('release is never by role alone: canReleaseStock (the pharmacist in charge with a credential there) decides', () => {
+    expect(canPostStock(at('Owner', null), 'release', 'p1')).toBe(false)
+    expect(canPostStock(at('Superintendent / PIC', 'p1'), 'release', 'p1')).toBe(false)
   })
 
   it('the Inventory Officer also receives and quarantines; a Cashier posts nothing here', () => {

@@ -26,6 +26,19 @@ export function credentialIsValid(c: Pick<CredentialFacts, 'status' | 'expiry'>,
   return c.status === 'Verified' && isCalendarDay(c.expiry) && c.expiry > today
 }
 
+/**
+ * The pharmacist in charge at a premises: holds the Superintendent / PIC role THERE (the assignment itself, not
+ * rolesAtPremises, which pairs every role with every assigned premises) AND their own valid, verified
+ * Pharmacist credential recorded there (non-negotiable 6). Used for range authorization (AC-31), releasing stock
+ * from quarantine and unblocking a batch (Step 2.5, decided 14 Dec 2026; provisional).
+ */
+export function pharmacistInChargeAt(staff: StaffAccess, credentials: ReadonlyArray<CredentialFacts>, premisesId: string, today: string): boolean {
+  return (
+    staff.assignments.some((a) => a.role === 'Superintendent / PIC' && a.premisesId === premisesId) &&
+    credentials.some((c) => c.userId === staff.userId && c.premisesId === premisesId && c.designation === 'Pharmacist' && credentialIsValid(c, today))
+  )
+}
+
 const validPharmacist = (userId: string, credentials: ReadonlyArray<CredentialFacts>, today: string, premisesId?: string) =>
   credentials.some(
     (c) => c.userId === userId && c.designation === 'Pharmacist' && credentialIsValid(c, today) && (premisesId === undefined || c.premisesId === premisesId),
