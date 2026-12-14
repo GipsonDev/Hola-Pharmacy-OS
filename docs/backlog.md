@@ -174,6 +174,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
   - [ ] Ask the superintendent pharmacist (Step 2.4 PR B, compliance review): (1) a prescription or controlled medicine sold offline with no approved policy has already left the premises: what must the reviewer do (record, contact the patient, report), and must it be a pharmacist with a verified credential at that premises? (2) Will there be any approved offline flow for prescription medicines (§11.3), and with what maximum cache or authorization age (AC-21)? (3) Is a batch unsellable from the start of its expiry day in Dar es Salaam, or only after that day? (4) At an ADDO, a line permitted when sold but not under a newer rule version is accepted (historic sales keep their version): confirm. (5) When a recall reaches a batch already sold offline, is customer follow-up required, and who triggers it?
   - [ ] Before the pilot: show the last ledger check run on the Owner's back-office home, and flag it when there has been no run for over 26 hours (decided 14 Dec 2026)
 - [ ] Inventory screen with Physical / Available / Reserved / Quarantined / Expired columns **[Make Prompt 8]** (AC-07)
+- [ ] Step 2.5 (owner's review of PR #37, 14 Dec 2026): opening stock is a way to add stock at any time with no reason. Allow it only before a premises first starts selling (or once per batch and location), enforced in `post_stock`, with a test
 
 ## Phase 3 — Procurement & transfers (18 Jan – 5 Feb 2027)
 
@@ -181,6 +182,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Goods receipt with several batches per line, GTIN scan, invoice quantity/price check **[Make Prompt 7]** (AC-10)
 - [ ] Transfers with all 7 states, scan-to-verify dispatch and receipt, discrepancy resolution **[Make Prompt 9 §2]** (AC-11, AC-12, AC-13)
 - [ ] Recall: block → locate across premises → quarantine/return → disposal evidence **[Make Prompt 9 §5]** (AC-15); cold-chain excursions (AC-16)
+- [ ] A `purchase_receipt` posting must name its goods receipt document, enforced in `post_stock` (owner's review of PR #37, 14 Dec 2026)
 
 ## Phase 4 — POS & dispensing, online (8 Feb – 26 Feb 2027, after Phase 3)
 
@@ -196,6 +198,8 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Sales history with payment status and fiscal status columns; returns to quarantine with refund separate **[Make Prompt 6]** (AC-25, AC-26)
 - [ ] Split tender: cash plus typed mobile-money references that stay Unverified; manager marks a tender manually reconciled with a reason; shift totals keep them apart (AC-25) **[Make Prompt 9 §1]**
 - [ ] Shifts: opening float, close and count, variance review
+- [ ] Step 4.1 (owner's review of PR #37, 14 Dec 2026): `post_stock` still accepts an online `sale`, and `reverse_stock_posting` reverses a sale; only the TypeScript refuses both. Make the database require a recorded sale for any sale posting, and refuse reversing one (a void or a return corrects a sale). Covers the Step 2.4 PR A second review N2
+- [ ] Phase 4 (owner's review of PR #37, 14 Dec 2026): the stock check in `post_stock` counts `on_hand` only; include `reserved` once reservations exist
 
 ## Phase 5 — Offline POS & sync (1 Mar – 31 Mar 2027) · Gate G3
 
@@ -216,6 +220,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Migration dry run per pilot branch; SOPs (including broken-terminal recovery and manual mobile-money reconciliation) and training in Kiswahili
 - [ ] Fiscal arrangement in place for pilot counters (EFD per ADR 0007, unless replaced)
 - [ ] PDPC data-controller registration done, by 30 Apr 2027 (ADR 0010)
+- [ ] Run migrations in production as a dedicated non-superuser owner role, so the SECURITY DEFINER functions (`post_stock`, `reverse_stock_posting`, the balance trigger, `ledger_check_organizations`) never run as a superuser (owner's review of PR #37, 14 Dec 2026)
 
 ## Release 2 — after pilot go-live (17 May – 3 Sep 2027)
 
