@@ -395,6 +395,36 @@ describe('AC-14: counts under concurrency (security re-review of PR B)', () => {
     expect(sheets.map((r) => [r.opened_by, r.status])).toEqual([[ids.io1, 'Open']])
   })
 
+  it('a quarantine held open while approval starts is waited for: then only the pharmacist in charge approves (L-B)', async () => {
+    const a = await batch()
+    const loc = await location({ [a]: 6 })
+    const { count_id } = await open(loc)
+    await count(count_id, a, 5) // a variance of -1
+    await submit(count_id)
+    const hold = held((t) => t`select * from change_batch_status(${randomUUID()}, ${a}, 'Available', 'Quarantined', ${ids.gm1!}, 'Supplier query', null)`)
+    const holder = await hold.pid
+    const approval = approve(count_id, 'gm1')
+    await blockedBy(holder)
+    hold.release()
+    await hold.done
+    await expect(approval).rejects.toEqual(err('HLA01'))
+    expect(await statusOf(count_id)).toBe('Submitted')
+  })
+
+  it('a line counted while the first posting of that batch there is in flight waits for it (no balance row yet)', async () => {
+    const loc = await location()
+    const { count_id } = await open(loc)
+    const b = await batch() // nothing of it at this location yet
+    const receipt = held((t) => t`select * from post_stock(${randomUUID()}, 'purchase_receipt', 'GRN', ${ids.gm1!}, null, null, false, ${t.json([{ movement_type: 'purchase_receipt', location_id: loc, batch_id: b, quantity: 4 }])})`)
+    const holder = await receipt.pid
+    const counting = count(count_id, b, 4) // found on the shelf
+    await blockedBy(holder)
+    receipt.release()
+    await receipt.done
+    await counting
+    expect((await lines(count_id))[0]).toMatchObject({ batch_id: b, counted_qty: 4, balance_at_count: 4 })
+  })
+
   it('the stock_count: key prefix is the approval\'s: no posting or reversal can take it (L-A)', async () => {
     const a = await batch()
     const loc = await location()
