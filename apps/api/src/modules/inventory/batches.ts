@@ -5,6 +5,7 @@ import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
 import { CatalogueError, loadProduct } from '../catalogue/service.ts'
 import { credentialFactsOf } from '../credentials/service.ts'
+import { locationsCountedBy } from './counts.ts'
 import { InventoryError, type InventoryDeps } from './posting.ts'
 
 /**
@@ -216,7 +217,13 @@ export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: strin
     return {
       ...batch,
       // Stock at the premises the caller may see; the Owner sees every premises and warehouse (compliance N2).
-      holdings: (await holdingsOf(t, batch.id)).filter((h) => (h.premisesId ? canViewPremises(c.access, h.premisesId) : c.roles.includes('Owner'))),
+      // ... and never at a location the caller is counting (blind count, Step 2.5 PR B).
+      holdings: await (async () => {
+        const counting = await locationsCountedBy(t, c.userId)
+        return (await holdingsOf(t, batch.id)).filter(
+          (h) => !counting.has(h.locationId) && (h.premisesId ? canViewPremises(c.access, h.premisesId) : c.roles.includes('Owner')),
+        )
+      })(),
       history: history.map((h) => ({
         fromStatus: (h.from_status as BatchStatus | null) ?? null,
         toStatus: h.to_status as BatchStatus,

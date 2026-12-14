@@ -117,3 +117,26 @@
   - a retried status change is checked against who may make it with the batch's holdings as they are now, so a retry after the holdings changed may be refused although the change was applied (as for postings: answered only to someone who may make it now);
   - two requests with one opening-stock key, with a sale committing between them, may give the second a refusal instead of the replay (a client retrying while the first is still in flight);
   - opening stock is refused at a premises with a recorded offline sale, but an offline sale made before an opening stock and synced after it, or still unsynced, cannot be known; and the premises of a recorded sale event is as the counter claimed it (compliance re-check N5, security re-check N6).
+
+## As built (Phase 2 Step 2.5 PR B: stock counts, decided 14 Dec 2026)
+
+- **A count sheet per location** of a premises (migration 0026), one open (Open or Submitted) per location at a time.
+  - Opened by an Inventory Officer, PharmTech, General Manager or Superintendent / PIC at that premises, or the Owner (`canCountAt`).
+  - Opening lists every batch with stock there, with the balance then. A batch found that the sheet did not list is added when counted.
+  - A repeat of the same open request returns the sheet.
+- **Blind, enforced in the API:**
+  - the expected quantity, the balance at count and the variance are shown only to someone who may approve the count once it is submitted, never to anyone who took part, or to anyone who may view the premises once it is decided;
+  - while a person has an undecided count at a location (they opened it, counted a line or submitted it), the inventory read hides that location's quantities from them, and batch holdings leave that location out.
+- **Each line** keeps the counted quantity (whole base units, zero or more), who counted it and when, the ledger balance at that moment, and whether that batch and location had a movement since the sheet was opened (flagged, so the approver can ask for a recount).
+  - The variance is counted minus the balance when it was counted, so sales during the count do not distort it.
+  - A line can be counted again until the sheet is submitted.
+- **Submitting:** a sheet is submitted when every line is counted (zero if nothing is there). No line changes after that.
+- **Approval:** a second person with an approver role at that premises (General Manager, Superintendent / PIC, or the Owner) approves or rejects it, never anyone who opened, submitted or counted it, the Owner included (`canApproveCount`, and the database).
+  - Approval posts the variances as one `stock_count` posting of `count_variance` movements, which `post_stock` accepts only for that submitted count, exactly as its lines give them. A count with no variance posts nothing.
+  - An approval that would take a balance below zero (stock sold since the count) is refused: recount.
+  - Rejecting needs a reason and posts nothing.
+  - An open sheet is cancelled, with a reason, by whoever opened it or an approver there.
+- **Counts never edit history:** a decided count never changes; counts and lines are never deleted. The app reads the count tables and changes them only through the database functions.
+- **Audit:** `inventory.count_opened`, `count_submitted`, `count_approved` (with the posting), `count_rejected` and `count_cancelled` (with the reason).
+- **Routes** (`/v1/inventory`): `POST /counts`, `GET /counts/:id`, `GET /premises/:id/counts`, `POST /counts/:id/lines`, `/submit`, `/approve`, `/reject`, `/cancel`.
+- **Not yet:** counts at a warehouse (no premises); the count screens (PR C).

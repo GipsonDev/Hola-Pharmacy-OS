@@ -4,6 +4,7 @@ import { withTenant } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { productLabels } from '../catalogue/sale-facts.ts'
 import { getPremises, OrgError } from '../organization/service.ts'
+import { locationsCountedBy } from './counts.ts'
 import { InventoryError, type InventoryDeps } from './posting.ts'
 
 /**
@@ -18,10 +19,12 @@ export type InventoryRow = {
   product: { id: string; productNumber: number; genericName: string; strength: string | null; dosageForm: string | null; baseUnit: string; demo: boolean }
   batch: { id: string; batchNumber: string; expiry: string; status: BatchStatus }
   location: { id: string; name: string; kind: string; sellable: boolean }
-  /** Whole base units as the ledger has them; below zero is an exception to resolve (negative_stock_exceptions). */
-  onHand: number
-  reserved: number
-  buckets: StockBuckets
+  /** Whole base units as the ledger has them; below zero is an exception to resolve (negative_stock_exceptions). Null: hidden for a count. */
+  onHand: number | null
+  reserved: number | null
+  buckets: StockBuckets | null
+  /** The caller is counting this location (an undecided count): its quantities are withheld from them (blind count, Step 2.5 PR B). */
+  hiddenForCount: boolean
 }
 
 export type PremisesInventory = { premises: { id: string; name: string }; at: string; rows: InventoryRow[] }
@@ -44,6 +47,7 @@ export async function premisesInventory(deps: InventoryDeps, c: Caller, premises
       where l.premises_id = ${premisesId} and (b.on_hand <> 0 or b.reserved <> 0)
       order by s.product_id, s.expiry, s.batch_number, l.name`
     const labels = await productLabels(t, rows.map((r) => r.product_id as string))
+    const counting = await locationsCountedBy(t, c.userId)
     return {
       premises: { id: premises.id, name: premises.name },
       at: at.toISOString(),
@@ -52,13 +56,15 @@ export async function premisesInventory(deps: InventoryDeps, c: Caller, premises
         const location = { id: r.location_id as string, name: r.location_name as string, kind: r.kind as string, sellable: r.sellable === true || r.sellable === 't' }
         const onHand = Number(r.on_hand)
         const reserved = Number(r.reserved)
+        const hidden = counting.has(location.id)
         return {
           product: { id: r.product_id as string, ...labels.get(r.product_id as string)! },
           batch,
           location,
-          onHand,
-          reserved,
-          buckets: locationBuckets({ onHand, reserved }, batch, location, at),
+          onHand: hidden ? null : onHand,
+          reserved: hidden ? null : reserved,
+          buckets: hidden ? null : locationBuckets({ onHand, reserved }, batch, location, at),
+          hiddenForCount: hidden,
         }
       }),
     }

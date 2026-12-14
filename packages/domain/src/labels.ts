@@ -243,6 +243,18 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
     en: 'Opening stock is posted once per batch and location, and never at a premises after its first sale',
     sw: 'Akiba ya kuanzia huingizwa mara moja kwa kila bechi na mahali, na kamwe si katika tawi baada ya mauzo yake ya kwanza',
   },
+  // Stock counts (Phase 2 Step 2.5 PR B).
+  count_not_found: { en: 'Count not found', sw: 'Hesabu haikupatikana' },
+  count_already_open: {
+    en: 'A count is already open at this location. Finish or cancel it first',
+    sw: 'Hesabu tayari iko wazi mahali hapa. Imalize au ifute kwanza',
+  },
+  count_not_open: { en: 'This count is no longer open', sw: 'Hesabu hii haiko wazi tena' },
+  count_not_submitted: { en: 'This count is not waiting for a decision', sw: 'Hesabu hii haisubiri uamuzi' },
+  count_incomplete: {
+    en: 'Count every line before submitting the sheet (zero if none is there)',
+    sw: 'Hesabu kila mstari kabla ya kuwasilisha karatasi (sifuri kama hakuna kitu)',
+  },
   posting_kind_not_allowed: {
     en: 'A sale is posted only by the sale itself, never as a stock document',
     sw: 'Mauzo huingizwa na mauzo yenyewe tu, si kama hati ya akiba',
