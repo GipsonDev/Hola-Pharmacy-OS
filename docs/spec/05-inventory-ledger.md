@@ -124,19 +124,27 @@
   - Opened by an Inventory Officer, PharmTech, General Manager or Superintendent / PIC at that premises, or the Owner (`canCountAt`).
   - Opening lists every batch with stock there, with the balance then. A batch found that the sheet did not list is added when counted.
   - A repeat of the same open request returns the sheet.
-- **Blind, enforced in the API:**
-  - the expected quantity, the balance at count and the variance are shown only to someone who may approve the count once it is submitted, never to anyone who took part, or to anyone who may view the premises once it is decided;
-  - while a person has an undecided count at a location (they opened it, counted a line or submitted it), the inventory read hides that location's quantities from them, and batch holdings leave that location out.
-- **Each line** keeps the counted quantity (whole base units, zero or more), who counted it and when, the ledger balance at that moment, and whether that batch and location had a movement since the sheet was opened (flagged, so the approver can ask for a recount).
+- **Blind, enforced in the API** (tightened after the reviews):
+  - the expected quantity, the balance at count and the variance are shown to an approver at that premises who took no part, once the count is submitted or rejected; to anyone who may view the premises once it is approved; and to nobody for a cancelled count;
+  - while a count at a location is undecided, the inventory read and batch holdings hide that location's quantities from everyone who took part or could count there, except approvers who took no part;
+  - the audit records keep the counted figures only.
+- **Each line** keeps the counted quantity (whole base units, zero or more), who counted it and when, the ledger balance at that moment, and whether that batch and location moved since the sheet was opened (a movement posted since, or a balance no longer what the sheet listed: flagged, so the approver can ask for a recount). Every figure ever entered is kept in `stock_count_entries`: a recount never erases who counted first.
   - The variance is counted minus the balance when it was counted, so sales during the count do not distort it.
   - A line can be counted again until the sheet is submitted.
 - **Submitting:** a sheet is submitted when every line is counted (zero if nothing is there). No line changes after that.
-- **Approval:** a second person with an approver role at that premises (General Manager, Superintendent / PIC, or the Owner) approves or rejects it, never anyone who opened, submitted or counted it, the Owner included (`canApproveCount`, and the database).
-  - Approval posts the variances as one `stock_count` posting of `count_variance` movements, which `post_stock` accepts only for that submitted count, exactly as its lines give them. A count with no variance posts nothing.
-  - An approval that would take a balance below zero (stock sold since the count) is refused: recount.
+- **Who counts:** an Inventory Officer, PharmTech, General Manager or Superintendent / PIC at that premises, or the Owner, checked in the API and the database. A sheet has at most 500 lines (split a larger location).
+- **Approval:** a second person with an approver role at that premises (General Manager, Superintendent / PIC, or the Owner) approves or rejects it, never anyone who opened, submitted or ever entered a figure on it, the Owner included (`canApproveCount`, and the database).
+  - **A variance needs a reason** (3–200 characters), kept with the count and on the posting (spec §7.1).
+  - **The pharmacist in charge** (role and own valid Pharmacist credential there) approves a count with a variance at a quarantine location or on a batch that is not Available (decided 14 Dec 2026, provisional).
+  - **Posting:** approval posts the variances as one `stock_count` posting of `count_variance` movements, once per count. Only an approval can: `post_stock` refuses `stock_count`, and the posting is made by `post_stock_core`, which the app cannot call. A count with no variance posts nothing.
+  - **Never reversed:** a count's posting is never reversed (a wrong count is corrected by a new count).
+  - **Recount:** an approval is refused when a movement made before a line was counted reached the server only after it (an offline sale synced late: the count already saw it), and when it would take a balance below zero (stock sold since the count).
   - Rejecting needs a reason and posts nothing.
   - An open sheet is cancelled, with a reason, by whoever opened it or an approver there.
 - **Counts never edit history:** a decided count never changes; counts and lines are never deleted. The app reads the count tables and changes them only through the database functions.
 - **Audit:** `inventory.count_opened`, `count_submitted`, `count_approved` (with the posting), `count_rejected` and `count_cancelled` (with the reason).
 - **Routes** (`/v1/inventory`): `POST /counts`, `GET /counts/:id`, `GET /premises/:id/counts`, `POST /counts/:id/lines`, `/submit`, `/approve`, `/reject`, `/cancel`.
-- **Not yet:** counts at a warehouse (no premises); the count screens (PR C).
+- **Known limits:**
+  - someone can read the inventory before a sheet is opened; the audit log (Owner, GM) still holds batch holdings and postings from which balances can be rebuilt;
+  - a line entry has no idempotency key: a stale retry can record an earlier figure again (it is kept in the entries, and the approver sees who counted what).
+- **Not yet:** counts at a warehouse (no premises); the condition of stock found (damaged, expired) and per-line reason codes (backlog); the count screens (PR C).

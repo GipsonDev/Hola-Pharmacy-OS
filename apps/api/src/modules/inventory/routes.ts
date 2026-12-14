@@ -36,6 +36,8 @@ const newCount = z.object({ idempotencyKey: z.string().min(1).max(200), location
 const countLine = z.object({ batchId: uuid, countedQty: z.number() }).strict()
 const decision = z.object({ reason: z.string().trim().min(3).max(200) }).strict()
 const empty = z.object({}).strict()
+// A reason is required by the database when the count has a variance.
+const approval = z.object({ reason: z.string().max(400).nullable().optional() }).strict()
 
 export function inventoryRoutes(deps: InventoryDeps): FastifyPluginAsync {
   return async (app) => {
@@ -95,7 +97,7 @@ export function inventoryRoutes(deps: InventoryDeps): FastifyPluginAsync {
     app.get('/premises/:id/counts', handle(null, (c, _b, id) => listCounts(deps, c, id), 'premises_not_found'))
     app.post('/counts/:id/lines', handle(countLine, (c, b, id) => recordCountLine(deps, c, id, b), 'count_not_found'))
     app.post('/counts/:id/submit', handle(empty, (c, _b, id) => submitCount(deps, c, id), 'count_not_found'))
-    app.post('/counts/:id/approve', handle(empty, (c, _b, id) => approveCount(deps, c, id), 'count_not_found'))
+    app.post('/counts/:id/approve', handle(approval, (c, b, id) => approveCount(deps, c, id, b), 'count_not_found'))
     app.post('/counts/:id/reject', handle(decision, (c, b, id) => rejectCount(deps, c, id, b), 'count_not_found'))
     app.post('/counts/:id/cancel', handle(decision, (c, b, id) => cancelCount(deps, c, id, b), 'count_not_found'))
   }

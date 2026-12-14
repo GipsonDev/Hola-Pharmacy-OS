@@ -312,6 +312,18 @@ export const stockCountLines = pgTable('stock_count_lines', {
   movedSinceOpen: boolean('moved_since_open'),
 })
 
+// 0026: every figure entered on a count sheet, kept for good (a recount never erases who counted first)
+export const stockCountEntries = pgTable('stock_count_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  organizationId: uuid('organization_id').notNull(),
+  countId: uuid('count_id').notNull(),
+  batchId: uuid('batch_id').notNull(),
+  countedQty: integer('counted_qty').notNull(),
+  countedBy: uuid('counted_by').notNull(),
+  countedAt: timestamp('counted_at', { withTimezone: true }).notNull(),
+  balanceAtCount: integer('balance_at_count').notNull(),
+})
+
 // 0024: each nightly check of one organization's ledger (drift and negative balances); never changed or deleted
 export const ledgerCheckRuns = pgTable('ledger_check_runs', {
   id: uuid('id').primaryKey().defaultRandom(),

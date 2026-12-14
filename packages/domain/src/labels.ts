@@ -251,6 +251,14 @@ export const ERROR_MESSAGES: Readonly<Record<string, Label>> = {
   },
   count_not_open: { en: 'This count is no longer open', sw: 'Hesabu hii haiko wazi tena' },
   count_not_submitted: { en: 'This count is not waiting for a decision', sw: 'Hesabu hii haisubiri uamuzi' },
+  count_needs_recount: {
+    en: 'A sale made before a line was counted reached the server after it. Reject this count and count again',
+    sw: 'Mauzo yaliyofanyika kabla mstari haujahesabiwa yalifika kwenye seva baadaye. Kataa hesabu hii na uhesabu tena',
+  },
+  count_too_large: {
+    en: 'A count sheet has at most 500 lines. Count this location in smaller parts',
+    sw: 'Karatasi ya hesabu ina mistari 500 zaidi. Hesabu mahali hapa kwa sehemu ndogo',
+  },
   count_incomplete: {
     en: 'Count every line before submitting the sheet (zero if none is there)',
     sw: 'Hesabu kila mstari kabla ya kuwasilisha karatasi (sifuri kama hakuna kitu)',

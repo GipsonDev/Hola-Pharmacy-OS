@@ -13,10 +13,22 @@
 --   the variances through post_stock (document stock_count, movements count_variance), which accepts them only for
 --   that submitted count, exactly as its lines give them. A rejected or cancelled count posts nothing.
 -- - Counts never edit history: a decided count never changes; nothing is deleted.
--- The app reads both tables and changes them only through the functions below.
--- Errors: HLC01 the count is not in the state the action needs (or one is already open there); HLP01 not
--- permitted (role, or took part in the count); HLV01 invalid; HLK01 key reused; HLN01 not enough stock; HLT01
--- tenancy and actor.
+-- The app reads the tables and changes them only through the functions below.
+--
+-- Reviews of PR B (decided 14 Dec 2026):
+-- - Every figure entered is kept (stock_count_entries, append-only): a recount never erases who counted first, and
+--   nobody who ever entered a figure decides the count.
+-- - A count's variances are posted only by approve_stock_count (post_stock refuses 'stock_count'; the posting is
+--   made by post_stock_core, which the app cannot call), once per count, and never reversed (a wrong count is
+--   corrected by a new count).
+-- - Approving a count with a variance needs a reason; with a variance at a quarantine location or on a batch that
+--   is not Available, it needs the pharmacist in charge (role and own valid Pharmacist credential there).
+-- - Approval is refused (recount) when a movement that happened before a line was counted reached the server only
+--   after it (an offline sale synced late): the count already saw it.
+-- - Counting is checked here too: a counter role at that premises, or the Owner. A sheet has at most 500 lines.
+-- Errors: HLC01 the count is not in the state the action needs (or one is already open there); HLC02 recount
+-- needed; HLP01 not permitted (role, or took part in the count); HLA01 the pharmacist in charge is needed; HLV01
+-- invalid; HLK01 key reused; HLN01 not enough stock; HLT01 tenancy and actor.
 
 create table stock_counts (
   id uuid primary key default gen_random_uuid(),
@@ -57,10 +69,24 @@ create table stock_count_lines (
          and (counted_qty is null) = (balance_at_count is null) and (counted_qty is null) = (moved_since_open is null))
 );
 
+-- Every figure entered on a sheet, kept for good: who counted what, when, against which balance.
+create table stock_count_entries (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id),
+  count_id uuid not null references stock_counts(id),
+  batch_id uuid not null references stock_batches(id),
+  counted_qty integer not null check (counted_qty >= 0),
+  counted_by uuid not null references users(id),
+  counted_at timestamptz not null,
+  balance_at_count integer not null
+);
+create index on stock_count_entries (count_id, counted_by);
+create trigger stock_count_entries_append_only before update on stock_count_entries for each row execute function forbid_mutation();
+
 do $$
 declare t text;
 begin
-  foreach t in array array['stock_counts', 'stock_count_lines'] loop
+  foreach t in array array['stock_counts', 'stock_count_lines', 'stock_count_entries'] loop
     execute format('alter table %I enable row level security', t);
     execute format('alter table %I force row level security', t);
     execute format('create policy tenant_isolation on %I using (organization_id = app_current_org()) with check (organization_id = app_current_org())', t);
@@ -100,6 +126,21 @@ as $$
      and exists (select 1 from public.role_assignments ra
                  where ra.user_id = actor and ra.organization_id = org
                    and ((ra.role = 'Owner' and ra.premises_id is null) or (ra.role in ('General Manager', 'Superintendent / PIC') and ra.premises_id = premises))
+                   and ra.effective_from <= public.app_business_day()
+                   and (ra.effective_to is null or ra.effective_to >= public.app_business_day()))
+$$;
+
+-- Whether `actor` may count at `premises`: an Inventory Officer, PharmTech, General Manager or Superintendent / PIC
+-- there, or the Owner (role in force today). Checked here as well as in the API (compliance review L1).
+create function stock_count_counter(actor uuid, org uuid, premises uuid) returns boolean
+language sql
+stable
+set search_path = pg_catalog, public
+as $$
+  select exists (select 1 from public.role_assignments ra
+                 where ra.user_id = actor and ra.organization_id = org
+                   and ((ra.role = 'Owner' and ra.premises_id is null)
+                        or (ra.role in ('Inventory Officer', 'PharmTech', 'General Manager', 'Superintendent / PIC') and ra.premises_id = premises))
                    and ra.effective_from <= public.app_business_day()
                    and (ra.effective_to is null or ra.effective_to >= public.app_business_day()))
 $$;
@@ -148,10 +189,22 @@ begin
   if prem is null then
     raise exception 'Counts are taken at a location of a premises of this organization' using errcode = 'HLV01';
   end if;
+  if not public.stock_count_counter(p_actor, org, prem) then
+    raise exception 'Only a counter at this premises, or the Owner, opens a count' using errcode = 'HLP01';
+  end if;
+  if (select count(*) from public.stock_balances b where b.location_id = p_location and b.on_hand <> 0) > 500 then
+    raise exception 'A sheet has at most 500 lines: count this location in parts (split it into smaller locations)' using errcode = 'HLV01';
+  end if;
   begin
     insert into public.stock_counts (organization_id, premises_id, location_id, status, open_key, opened_by)
     values (org, prem, p_location, 'Open', p_key, p_actor) returning id into created;
   exception when unique_violation then
+    -- The same request at the same moment is answered as a repeat; anything else: a count is already open here.
+    select * into existing from public.stock_counts c where c.organization_id = org and c.open_key = p_key;
+    if existing.id is not null and existing.location_id = p_location and existing.opened_by = p_actor then
+      return query select existing.id, true;
+      return;
+    end if;
     raise exception 'A count is already open at this location' using errcode = 'HLC01';
   end;
   insert into public.stock_count_lines (organization_id, count_id, batch_id, expected_qty)
@@ -181,19 +234,33 @@ begin
   if c.status <> 'Open' then
     raise exception 'The count is %, not open', c.status using errcode = 'HLC01';
   end if;
+  if not public.stock_count_counter(p_actor, org, c.premises_id) then
+    raise exception 'Only a counter at this premises, or the Owner, counts' using errcode = 'HLP01';
+  end if;
   if not exists (select 1 from public.stock_batches b where b.id = p_batch and b.organization_id = org) then
-    raise exception 'Batch of another organization' using errcode = 'HLT01';
+    raise exception 'Batch of another organization' using errcode = 'HLV01';
   end if;
   if p_counted is null or p_counted <> trunc(p_counted) or p_counted < 0 or p_counted > 2147483647 then
     raise exception 'A counted quantity is a whole number of base units, zero or more' using errcode = 'HLV01';
   end if;
+  if not exists (select 1 from public.stock_count_lines l where l.count_id = c.id and l.batch_id = p_batch)
+     and (select count(*) from public.stock_count_lines l where l.count_id = c.id) >= 500 then
+    raise exception 'A sheet has at most 500 lines' using errcode = 'HLV01';
+  end if;
   select coalesce((select b.on_hand from public.stock_balances b where b.location_id = c.location_id and b.batch_id = p_batch), 0) into balance;
+  -- Moved: a movement posted since the sheet was opened, or a balance that is no longer what the sheet listed (a
+  -- posting stamped before the sheet opened but committed after; security review M2).
   select exists (select 1 from public.inventory_movements m
-                 where m.location_id = c.location_id and m.batch_id = p_batch and m.posted_at > c.opened_at) into moved;
+                 where m.location_id = c.location_id and m.batch_id = p_batch and m.posted_at > c.opened_at)
+      or balance is distinct from coalesce((select l.expected_qty from public.stock_count_lines l where l.count_id = c.id and l.batch_id = p_batch), 0)
+    into moved;
   insert into public.stock_count_lines (organization_id, count_id, batch_id, expected_qty, counted_qty, counted_by, counted_at, balance_at_count, moved_since_open)
   values (org, c.id, p_batch, null, p_counted::integer, p_actor, clock_timestamp(), balance, moved)
   on conflict (count_id, batch_id) do update set counted_qty = excluded.counted_qty, counted_by = excluded.counted_by,
     counted_at = excluded.counted_at, balance_at_count = excluded.balance_at_count, moved_since_open = excluded.moved_since_open;
+  -- Every figure is kept: a recount never erases who counted first (reviews M1/M3).
+  insert into public.stock_count_entries (organization_id, count_id, batch_id, counted_qty, counted_by, counted_at, balance_at_count)
+  values (org, c.id, p_batch, p_counted::integer, p_actor, clock_timestamp(), balance);
 end $$;
 
 -- Submits an open sheet once every line is counted. A repeat by the same person is answered.
@@ -212,12 +279,16 @@ begin
   if c.id is null then
     raise exception 'No such count in this organization' using errcode = 'HLT01';
   end if;
-  if c.status = 'Submitted' and c.submitted_by = p_actor then
+  -- A repeat by whoever submitted it is answered, also once the count has been decided (security review L3).
+  if c.status in ('Submitted', 'Approved', 'Rejected') and c.submitted_by = p_actor then
     return query select true;
     return;
   end if;
   if c.status <> 'Open' then
     raise exception 'The count is %, not open', c.status using errcode = 'HLC01';
+  end if;
+  if not public.stock_count_counter(p_actor, org, c.premises_id) then
+    raise exception 'Only a counter at this premises, or the Owner, submits a count' using errcode = 'HLP01';
   end if;
   if exists (select 1 from public.stock_count_lines l where l.count_id = c.id and l.counted_qty is null) then
     raise exception 'Every line is counted before the sheet is submitted' using errcode = 'HLV01';
@@ -233,8 +304,9 @@ stable
 set search_path = pg_catalog, public
 as $$
 begin
+  -- Everyone who ever entered a figure took part, even if someone recounted their line since (reviews M1/M3).
   if actor = c.opened_by or actor = c.submitted_by
-     or exists (select 1 from public.stock_count_lines l where l.count_id = c.id and l.counted_by = actor) then
+     or exists (select 1 from public.stock_count_entries e where e.count_id = c.id and e.counted_by = actor) then
     raise exception 'Nobody decides a count they opened, submitted or counted' using errcode = 'HLP01';
   end if;
   if not public.stock_count_approver(actor, c.organization_id, c.premises_id) then
@@ -244,7 +316,7 @@ end $$;
 
 -- Approves a submitted count and posts its variances (none when every line matches). A repeat by the same
 -- approver is answered.
-create function approve_stock_count(p_count uuid, p_actor uuid)
+create function approve_stock_count(p_count uuid, p_actor uuid, p_reason text)
 returns table (posting_id uuid, replayed boolean)
 language plpgsql
 security definer
@@ -270,15 +342,39 @@ begin
     raise exception 'The count is %, not submitted', c.status using errcode = 'HLC01';
   end if;
   perform public.stock_count_decider(c, p_actor);
+  -- A movement that happened before a line was counted but reached the server only after it (an offline sale synced
+  -- late) is already in the count: posting the variance would take it twice. Recount (security review H3).
+  if exists (select 1 from public.stock_count_lines l join public.inventory_movements m
+               on m.location_id = c.location_id and m.batch_id = l.batch_id
+             where l.count_id = c.id and m.occurred_at <= l.counted_at and m.posted_at > l.counted_at) then
+    raise exception 'A movement made before a line was counted reached the server after it: reject this count and recount'
+      using errcode = 'HLC02';
+  end if;
   select coalesce(jsonb_agg(jsonb_build_object('movement_type', 'count_variance', 'location_id', c.location_id, 'batch_id', l.batch_id,
                                                'quantity', l.counted_qty - l.balance_at_count) order by l.batch_id), '[]'::jsonb)
   into variances
   from public.stock_count_lines l where l.count_id = c.id and l.counted_qty <> l.balance_at_count;
   if jsonb_array_length(variances) > 0 then
+    -- A variance needs a reason (spec §7.1; compliance review M1).
+    if p_reason is null or length(btrim(p_reason)) not between 3 and 200 then
+      raise exception 'Approving a count with a variance needs a reason of 3 to 200 characters' using errcode = 'HLV01';
+    end if;
+    -- At a quarantine location, or on a batch that is not Available, only the pharmacist in charge approves it
+    -- (compliance review H2; decided 14 Dec 2026, provisional).
+    if exists (select 1 from public.stock_count_lines l
+               join public.stock_locations s on s.id = c.location_id
+               join public.stock_batches b on b.id = l.batch_id
+               where l.count_id = c.id and l.counted_qty <> l.balance_at_count and (s.kind = 'Quarantine' or b.status <> 'Available'))
+       and not public.range_authorizer_qualifies(p_actor, org, c.premises_id, public.app_business_day()) then
+      raise exception 'A variance at a quarantine location or on a blocked batch is approved only by the pharmacist in charge'
+        using errcode = 'HLA01';
+    end if;
     select p.posting_id into posted
-    from public.post_stock('stock_count:' || c.id::text, 'stock_count', c.id::text, p_actor, 'Stock count', null, false, variances) p;
+    from public.post_stock_core('stock_count:' || c.id::text, 'stock_count', c.id::text, p_actor, btrim(p_reason), null, false, variances) p;
   end if;
-  update public.stock_counts set status = 'Approved', decided_by = p_actor, decided_at = clock_timestamp(), posting_id = posted where id = c.id;
+  update public.stock_counts set status = 'Approved', decided_by = p_actor, decided_at = clock_timestamp(), posting_id = posted,
+    decision_reason = case when p_reason is null or btrim(p_reason) = '' then null else btrim(p_reason) end
+  where id = c.id;
   return query select posted, false;
 end $$;
 
@@ -351,12 +447,13 @@ declare f text;
 begin
   foreach f in array array[
     'open_stock_count(text, uuid, uuid)', 'record_count_line(uuid, uuid, numeric, uuid)', 'submit_stock_count(uuid, uuid)',
-    'approve_stock_count(uuid, uuid)', 'reject_stock_count(uuid, uuid, text)', 'cancel_stock_count(uuid, uuid, text)'
+    'approve_stock_count(uuid, uuid, text)', 'reject_stock_count(uuid, uuid, text)', 'cancel_stock_count(uuid, uuid, text)'
   ] loop
     execute format('revoke all on function %s from public', f);
     execute format('grant execute on function %s to hola_app', f);
   end loop;
-  foreach f in array array['stock_count_approver(uuid, uuid, uuid)', 'stock_count_actor(uuid, uuid)', 'stock_count_decider(stock_counts, uuid)'] loop
+  foreach f in array array['stock_count_approver(uuid, uuid, uuid)', 'stock_count_counter(uuid, uuid, uuid)', 'stock_count_actor(uuid, uuid)',
+                           'stock_count_decider(stock_counts, uuid)'] loop
     execute format('revoke all on function %s from public', f);
   end loop;
 end $$;
@@ -366,8 +463,13 @@ alter table stock_postings drop constraint stock_postings_document_type_check;
 alter table stock_postings add constraint stock_postings_document_type_check check (document_type in
   ('opening_stock', 'purchase_receipt', 'adjustment', 'quarantine', 'release', 'sale', 'reversal', 'stock_count'));
 
--- post_stock (migration 0025), accepting a stock_count posting only for a submitted count, exactly its variances.
-create or replace function post_stock(
+-- One count, one posting (security review H2).
+create unique index stock_postings_one_per_count on stock_postings (organization_id, document_id) where document_type = 'stock_count';
+
+-- The body of post_stock (migration 0025), as post_stock_core: also accepting a stock_count posting, only for a
+-- submitted count, exactly its variances. Only post_stock (below, which refuses stock_count) and
+-- approve_stock_count call it; the app cannot (security review H2).
+create function post_stock_core(
   p_idempotency_key text,
   p_document_type text,
   p_document_id text,
@@ -671,6 +773,155 @@ begin
       on b.location_id = o.loc and b.batch_id = o.bat
     where b.on_hand < 0) then
     raise exception 'Not enough stock: the posting would take a balance below zero' using errcode = 'HLN01';
+  end if;
+
+  return query select claimed, false;
+end $$;
+revoke all on function post_stock_core(text, text, text, uuid, text, timestamptz, boolean, jsonb) from public;
+
+-- post_stock, the one the app calls: everything as before, except a count's variances, which only an approval posts.
+create or replace function post_stock(
+  p_idempotency_key text,
+  p_document_type text,
+  p_document_id text,
+  p_actor uuid,
+  p_reason text,
+  p_occurred_at timestamptz,
+  p_allow_negative boolean,
+  p_lines jsonb
+) returns table (posting_id uuid, replayed boolean)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if p_document_type = 'stock_count' then
+    raise exception 'A count''s variances are posted only by approving the count' using errcode = 'HLV01';
+  end if;
+  return query select * from public.post_stock_core(p_idempotency_key, p_document_type, p_document_id, p_actor, p_reason,
+    p_occurred_at, p_allow_negative, p_lines);
+end $$;
+
+-- reverse_stock_posting (migration 0025), refusing to reverse a count.
+create or replace function reverse_stock_posting(
+  p_idempotency_key text,
+  p_posting_id uuid,
+  p_actor uuid,
+  p_reason text
+) returns table (posting_id uuid, replayed boolean)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+#variable_conflict use_column
+declare
+  org uuid := public.app_current_org();
+  original public.stock_postings;
+  existing public.stock_postings;
+  hash text;
+  claimed uuid;
+  occurred timestamptz := clock_timestamp();
+  pair record;
+begin
+  if org is null then
+    raise exception 'No organization in this session' using errcode = 'HLT01';
+  end if;
+  if p_idempotency_key is null or length(p_idempotency_key) not between 1 and 200 then
+    raise exception 'A posting needs an idempotency key of 1 to 200 characters' using errcode = 'HLV01';
+  end if;
+  if p_reason is null or length(btrim(p_reason)) not between 3 and 200 or length(p_reason) > 200 then
+    raise exception 'A reversal needs a reason of 3 to 200 characters' using errcode = 'HLV01';
+  end if;
+  hash := encode(sha256(convert_to(jsonb_build_object(
+    'reverses', p_posting_id, 'actor', p_actor, 'reason', p_reason)::text, 'UTF8')), 'hex');
+
+  -- A repeat of a posted request is answered first, whatever has changed since (AC-18).
+  select * into existing from public.stock_postings s where s.organization_id = org and s.idempotency_key = p_idempotency_key;
+  if existing.id is not null then
+    if existing.request_hash is distinct from hash then
+      raise exception 'This idempotency key was already used for a different posting' using errcode = 'HLK01';
+    end if;
+    return query select existing.id, true;
+    return;
+  end if;
+
+  if not exists (select 1 from public.users u where u.id = p_actor and u.organization_id = org and u.status = 'Active') then
+    raise exception 'The actor must be an active user of this organization' using errcode = 'HLT01';
+  end if;
+  select * into original from public.stock_postings s where s.id = p_posting_id and s.organization_id = org;
+  if original.id is null then
+    raise exception 'No such posting in this organization' using errcode = 'HLR01';
+  end if;
+  if original.document_type = 'reversal' then
+    raise exception 'A reversal is never reversed: post the correct movement instead' using errcode = 'HLR01';
+  end if;
+  -- A count's variances were approved by a second person: they are never reversed by one. A wrong count is
+  -- corrected by a new count (compliance review of Step 2.5 PR B, H1).
+  if original.document_type = 'stock_count' then
+    raise exception 'A count is never reversed: correct it with a new count' using errcode = 'HLR01';
+  end if;
+  -- Reversing a quarantine posting puts the stock back into sellable stock: that is a release, so it needs the
+  -- pharmacist in charge there, and never at a warehouse (reviews of Step 2.5 PR A, H1).
+  if original.document_type = 'quarantine' then
+    if exists (select 1 from public.inventory_movements m join public.stock_locations s on s.id = m.location_id
+               where m.posting_id = p_posting_id and s.premises_id is null) then
+      raise exception 'Stock is not released at a warehouse until warehouses have a responsible pharmacist' using errcode = 'HLA01';
+    end if;
+    if exists (select 1 from (select distinct s.premises_id from public.inventory_movements m join public.stock_locations s on s.id = m.location_id
+                              where m.posting_id = p_posting_id) h
+               where not public.range_authorizer_qualifies(p_actor, org, h.premises_id, public.app_business_day())) then
+      raise exception 'Only the pharmacist in charge, with a valid Pharmacist credential there, releases stock from quarantine'
+        using errcode = 'HLA01';
+    end if;
+  end if;
+
+  begin
+    insert into public.stock_postings (organization_id, idempotency_key, document_type, document_id, reason, actor_user_id,
+      occurred_at, reverses_posting_id, request_hash)
+    values (org, p_idempotency_key, 'reversal', p_posting_id::text, p_reason, p_actor, occurred, p_posting_id, hash)
+    on conflict (organization_id, idempotency_key) do nothing
+    returning id into claimed;
+  exception when unique_violation then
+    raise exception 'This posting has already been reversed' using errcode = 'HLR01';
+  end;
+  if claimed is null then
+    select * into existing from public.stock_postings s where s.organization_id = org and s.idempotency_key = p_idempotency_key;
+    if existing.request_hash is distinct from hash then
+      raise exception 'This idempotency key was already used for a different posting' using errcode = 'HLK01';
+    end if;
+    return query select existing.id, true;
+    return;
+  end if;
+
+  -- The batches it touches, so a batch's status cannot change underneath (as post_stock does).
+  perform 1 from public.stock_batches b
+  where b.id in (select m.batch_id from public.inventory_movements m where m.posting_id = p_posting_id) order by b.id for share;
+  -- ... and, once they are locked: stock of a blocked or expired batch never goes back into sellable stock.
+  if original.document_type = 'quarantine' and exists (
+    select 1 from public.inventory_movements m join public.stock_batches b on b.id = m.batch_id
+    where m.posting_id = p_posting_id and (b.status <> 'Available' or b.expiry <= public.app_business_day())) then
+    raise exception 'A blocked or expired batch is not put back into sellable stock' using errcode = 'HLV01';
+  end if;
+
+  for pair in select distinct m.location_id as loc, m.batch_id as bat from public.inventory_movements m
+              where m.posting_id = p_posting_id order by 1, 2 loop
+    perform 1 from public.stock_balances b where b.location_id = pair.loc and b.batch_id = pair.bat for update;
+  end loop;
+
+  insert into public.inventory_movements (organization_id, movement_type, location_id, batch_id, quantity, reason,
+    source_document_type, source_document_id, actor_user_id, idempotency_key, occurred_at, posting_id, line_no, reverses_movement_id)
+  select org, 'reversal', m.location_id, m.batch_id, -m.quantity, p_reason, 'reversal', p_posting_id::text, p_actor,
+         p_idempotency_key, occurred, claimed, m.line_no, m.id
+  from public.inventory_movements m where m.posting_id = p_posting_id order by m.line_no;
+
+  -- Online, a reversal never takes a balance below zero: correct that with an adjustment instead.
+  if exists (
+    select 1 from public.stock_balances b
+    join (select distinct m.location_id as loc, m.batch_id as bat from public.inventory_movements m
+          where m.posting_id = p_posting_id and m.quantity > 0) o
+      on b.location_id = o.loc and b.batch_id = o.bat
+    where b.on_hand < 0) then
+    raise exception 'Not enough stock: the reversal would take a balance below zero' using errcode = 'HLN01';
   end if;
 
   return query select claimed, false;

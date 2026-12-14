@@ -249,7 +249,8 @@ export async function reverseStock(
       await t`select distinct l.premises_id from inventory_movements m join stock_locations l on l.id = m.location_id
         where m.posting_id = ${req.postingId} order by l.premises_id`
     ).map((l) => (l.premises_id as string | null) ?? null)
-    if (!prior && original.document_type === 'sale') throw new InventoryError(409, 'reversal_not_allowed')
+    // A sale is corrected by a return or a void (Phase 4); a count by a new count (Step 2.5 PR B reviews).
+    if (!prior && (original.document_type === 'sale' || original.document_type === 'stock_count')) throw new InventoryError(409, 'reversal_not_allowed')
     if (original.document_type === 'quarantine') {
       // Reversing a quarantine puts stock back into sellable stock: a release, by the pharmacist in charge there
       // (reviews of Step 2.5 PR A, H1; the database checks it too). Never at a warehouse.

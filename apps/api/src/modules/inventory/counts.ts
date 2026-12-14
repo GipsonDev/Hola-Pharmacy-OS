@@ -1,5 +1,6 @@
 import { UUID_PATTERN } from '@hola/domain'
 import { canApproveCount, canCountAt, canViewPremises, countedQuantityProblem } from '@hola/rules'
+import type { StaffAccess } from '@hola/rules'
 import { withTenant, type TransactionSql } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
@@ -8,11 +9,15 @@ import { InventoryError, type InventoryDeps } from './posting.ts'
 
 /**
  * Stock counts (spec §7.4; Phase 2 Step 2.5 PR B, decided 14 Dec 2026). A count sheet per location, one open at a
- * time. Blind, enforced here: the expected quantity, the balance at count and the variance are shown only to
- * someone who may approve the count once it is submitted (never to anyone who took part), or to anyone who may
- * view the premises once it is decided; while a person's count at a location is undecided, the inventory read
- * hides that location's quantities from them too (stock.ts). The database functions (migration 0026) enforce the
- * states, who decides, and that only the count's own variances are posted.
+ * time. Blind, enforced here (reviews of PR B):
+ * - the expected quantity, the balance at count and the variance are shown to someone who may approve the count
+ *   and took no part in it, once it is submitted; to anyone who may view the premises once it is approved; to the
+ *   same non-participant approvers when it is rejected; and to nobody for a cancelled count;
+ * - while a count at a location is undecided, the inventory read and batch holdings hide that location's
+ *   quantities from everyone who could count there, except approvers who took no part (locationsHiddenFrom);
+ * - the audit records keep the counted lines only, never the expected quantities.
+ * The database functions (migration 0026) enforce the states, who counts and decides, that only an approval posts
+ * the count's variances, the reason and the pharmacist in charge where needed, and a recount after a late sync.
  */
 
 export type CountStatus = 'Open' | 'Submitted' | 'Approved' | 'Rejected' | 'Cancelled'
@@ -30,6 +35,8 @@ export type CountLineView = {
   balanceAtCount?: number | null
   variance?: number | null
   movedSinceOpen?: boolean | null
+  /** A movement made before this line was counted reached the server after it (an offline sale synced late): approval will ask for a recount. */
+  syncedLate?: boolean
 }
 
 export type CountView = {
@@ -54,13 +61,22 @@ export type CountView = {
 const ISO = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
 const ts = (v: unknown) => (v as string | null) ?? null
 
-/** The locations where `userId` has an undecided count (opened, counted a line, or submitted): hidden from them. */
-export async function locationsCountedBy(t: TransactionSql, userId: string): Promise<Set<string>> {
-  const rows = await t`select distinct c.location_id from stock_counts c
-    where c.status in ('Open', 'Submitted')
-      and (c.opened_by = ${userId} or c.submitted_by = ${userId}
-           or exists (select 1 from stock_count_lines l where l.count_id = c.id and l.counted_by = ${userId}))`
-  return new Set(rows.map((r) => r.location_id as string))
+/**
+ * The locations whose quantities are hidden from the caller: every location with an undecided count, from everyone
+ * who took part in it or could count there, except an approver at that premises who took no part (reviews of PR B).
+ */
+export async function locationsHiddenFrom(t: TransactionSql, access: StaffAccess): Promise<Set<string>> {
+  const rows = await t`select c.location_id, c.premises_id, c.opened_by, c.submitted_by,
+      coalesce((select array_agg(distinct e.counted_by) from stock_count_entries e where e.count_id = c.id), '{}') as counted_by
+    from stock_counts c where c.status in ('Open', 'Submitted')`
+  const hidden = new Set<string>()
+  for (const r of rows) {
+    const count = { openedBy: r.opened_by as string, submittedBy: (r.submitted_by as string | null) ?? null, countedBy: (r.counted_by as string[]) ?? [] }
+    const tookPart = access.userId === count.openedBy || access.userId === count.submittedBy || count.countedBy.includes(access.userId)
+    const reviewer = canApproveCount(access, r.premises_id as string, count)
+    if (tookPart || (canCountAt(access, r.premises_id as string) && !reviewer)) hidden.add(r.location_id as string)
+  }
+  return hidden
 }
 
 async function loadCount(t: TransactionSql, c: Caller, id: string): Promise<CountView> {
@@ -73,13 +89,15 @@ async function loadCount(t: TransactionSql, c: Caller, id: string): Promise<Coun
   if (!r) throw new InventoryError(404, 'count_not_found')
   if (!canViewPremises(c.access, r.premises_id as string)) throw new InventoryError(403, 'not_permitted')
   const lines = await t`select cl.batch_id, b.batch_number, b.expiry::text as expiry, b.product_id, cl.expected_qty, cl.counted_qty, cl.counted_by,
-      to_char(cl.counted_at at time zone 'UTC', ${ISO}) as counted_at, cl.balance_at_count, cl.moved_since_open
+      to_char(cl.counted_at at time zone 'UTC', ${ISO}) as counted_at, cl.balance_at_count, cl.moved_since_open,
+      exists (select 1 from inventory_movements m where m.location_id = ${r.location_id as string} and m.batch_id = cl.batch_id
+              and m.occurred_at <= cl.counted_at and m.posted_at > cl.counted_at) as synced_late
     from stock_count_lines cl join stock_batches b on b.id = cl.batch_id where cl.count_id = ${id} order by b.expiry, b.batch_number`
   const status = r.status as CountStatus
-  const countedBy = lines.flatMap((l) => (l.counted_by ? [l.counted_by as string] : []))
-  const decided = status === 'Approved' || status === 'Rejected' || status === 'Cancelled'
-  const reviewer = status === 'Submitted' && canApproveCount(c.access, r.premises_id as string, { openedBy: r.opened_by as string, submittedBy: ts(r.submitted_by), countedBy })
-  const blind = !(decided || reviewer)
+  // Everyone who ever entered a figure took part (stock_count_entries), not only the last counter of each line.
+  const countedBy = (await t`select distinct counted_by from stock_count_entries where count_id = ${id}`).map((e) => e.counted_by as string)
+  const reviewer = canApproveCount(c.access, r.premises_id as string, { openedBy: r.opened_by as string, submittedBy: ts(r.submitted_by), countedBy })
+  const blind = !(status === 'Approved' || ((status === 'Submitted' || status === 'Rejected') && reviewer))
   const labels = await productLabels(t, lines.map((l) => l.product_id as string))
   return {
     id: r.id as string,
@@ -114,6 +132,7 @@ async function loadCount(t: TransactionSql, c: Caller, id: string): Promise<Coun
         view.balanceAtCount = balance
         view.variance = counted !== null && balance !== null ? counted - balance : null
         view.movedSinceOpen = (l.moved_since_open as boolean | null) ?? null
+        view.syncedLate = l.synced_late === true
       }
       return view
     }),
@@ -125,9 +144,17 @@ function refused(e: unknown, stateCode: string): never {
   switch ((e as { code?: string }).code) {
     case 'HLC01':
       throw new InventoryError(409, stateCode)
+    case 'HLC02':
+      throw new InventoryError(409, 'count_needs_recount')
     case 'HLP01':
     case 'HLT01':
+    case 'HLA01':
       throw new InventoryError(403, 'not_permitted')
+    case '22003':
+      throw new InventoryError(400, 'quantity_invalid')
+    case '40P01':
+    case '40001':
+      throw new InventoryError(503, 'posting_retry')
     case 'HLK01':
       throw new InventoryError(409, 'idempotency_key_reused')
     case 'HLN01':
@@ -144,8 +171,14 @@ const audit = (t: TransactionSql, c: Caller, v: CountView, action: string, extra
     action,
     entityType: 'stock_count',
     entityId: v.id,
-    // The counted quantities and, once decided, the variances; never more than the count itself holds.
-    after: { status: v.status, locationId: v.locationId, postingId: v.postingId, lines: v.lines, ...extra },
+    // The counted quantities only, never the expected ones (the variances posted are in the posting itself).
+    after: {
+      status: v.status,
+      locationId: v.locationId,
+      postingId: v.postingId,
+      lines: v.lines.map((l) => ({ batchId: l.batchId, countedQty: l.countedQty, countedBy: l.countedBy, countedAt: l.countedAt })),
+      ...extra,
+    },
     ...(reason ? { reason } : {}),
   })
 
@@ -161,7 +194,9 @@ export async function openCount(deps: InventoryDeps, c: Caller, input: { idempot
     try {
       ;[r] = await t`select count_id, replayed from open_stock_count(${input.idempotencyKey}, ${input.locationId}, ${c.userId})`
     } catch (e) {
-      if ((e as { code?: string }).code === 'HLV01') throw new InventoryError(400, 'location_not_allowed')
+      if ((e as { code?: string; message?: string }).code === 'HLV01') {
+        throw new InventoryError(400, /500/.test((e as { message?: string }).message ?? '') ? 'count_too_large' : 'location_not_allowed')
+      }
       refused(e, 'count_already_open')
     }
     const count = await loadCount(t, c, r!.count_id as string)
@@ -210,11 +245,14 @@ export async function recordCountLine(deps: InventoryDeps, c: Caller, id: string
   return withTenant(deps.sql, c.organizationId, async (t) => {
     const before = await loadCount(t, c, id)
     if (!canCountAt(c.access, before.premisesId)) throw new InventoryError(403, 'not_permitted')
+    const [known] = await t`select 1 from stock_batches where id = ${input.batchId}`
+    if (!known) throw new InventoryError(400, 'batch_unknown')
     try {
       await t`select record_count_line(${before.id}, ${input.batchId}, ${input.countedQty}, ${c.userId})`
     } catch (e) {
-      if ((e as { code?: string }).code === 'HLV01') throw new InventoryError(400, 'quantity_invalid')
-      if ((e as { code?: string }).code === 'HLT01') throw new InventoryError(400, 'batch_unknown')
+      if ((e as { code?: string }).code === 'HLV01') {
+        throw new InventoryError(400, /500/.test((e as { message?: string }).message ?? '') ? 'count_too_large' : 'quantity_invalid')
+      }
       refused(e, 'count_not_open')
     }
     return loadCount(t, c, before.id)
@@ -238,18 +276,25 @@ export async function submitCount(deps: InventoryDeps, c: Caller, id: string): P
   })
 }
 
-/** Approves a submitted count: a second person with an approver role there; posts the variances. */
-export async function approveCount(deps: InventoryDeps, c: Caller, id: string): Promise<CountView> {
+/**
+ * Approves a submitted count: a second person with an approver role there; posts the variances, with the reason
+ * (required when there is a variance). A variance at a quarantine location or on a blocked batch needs the
+ * pharmacist in charge; a line touched by a late-synced sale needs a recount (both checked by the database).
+ */
+export async function approveCount(deps: InventoryDeps, c: Caller, id: string, input: { reason?: string | null | undefined } = {}): Promise<CountView> {
+  const reason = input.reason?.trim() || null
+  if (reason !== null && (reason.length < 3 || reason.length > 200)) throw new InventoryError(400, 'reason_required')
   return withTenant(deps.sql, c.organizationId, async (t) => {
     const before = await loadCount(t, c, id)
     let r
     try {
-      ;[r] = await t`select posting_id, replayed from approve_stock_count(${before.id}, ${c.userId})`
+      ;[r] = await t`select posting_id, replayed from approve_stock_count(${before.id}, ${c.userId}, ${reason})`
     } catch (e) {
+      if ((e as { code?: string }).code === 'HLV01') throw new InventoryError(400, 'reason_required')
       refused(e, 'count_not_submitted')
     }
     const after = await loadCount(t, c, before.id)
-    if (r!.replayed !== true) await audit(t, c, after, 'inventory.count_approved')
+    if (r!.replayed !== true) await audit(t, c, after, 'inventory.count_approved', {}, reason ?? undefined)
     return after
   })
 }

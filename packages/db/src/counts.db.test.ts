@@ -45,6 +45,7 @@ beforeAll(async () => {
     ['gm1', 'General Manager', 'prem1'],
     ['pic1', 'Superintendent / PIC', 'prem1'],
     ['gm2', 'General Manager', 'prem2'],
+    ['cash1', 'Cashier', 'prem1'],
   ]
   for (const [k, role, prem] of people) {
     const [u] = await owner`insert into users (organization_id, full_name) values (${o!.id}, ${k}) returning id`
@@ -78,12 +79,21 @@ const open = (loc: string, who = 'io1', key = randomUUID()) =>
   asA((t) => t`select * from open_stock_count(${key}, ${loc}, ${ids[who]!})`).then((r) => r[0]! as { count_id: string; replayed: boolean })
 const count = (c: string, b: string, q: number, who = 'io1') => asA((t) => t`select * from record_count_line(${c}, ${b}, ${q}, ${ids[who]!})`)
 const submit = (c: string, who = 'io1') => asA((t) => t`select * from submit_stock_count(${c}, ${ids[who]!})`)
-const approve = (c: string, who = 'gm1') => asA((t) => t`select * from approve_stock_count(${c}, ${ids[who]!})`).then((r) => r[0]! as { posting_id: string | null; replayed: boolean })
+const approve = (c: string, who = 'gm1', reason: string | null = 'Two packs missing after recount') =>
+  asA((t) => t`select * from approve_stock_count(${c}, ${ids[who]!}, ${reason})`).then((r) => r[0]! as { posting_id: string | null; replayed: boolean })
 const reject = (c: string, who = 'gm1', reason = 'Recount the top shelf') => asA((t) => t`select * from reject_stock_count(${c}, ${ids[who]!}, ${reason})`)
 const lines = (c: string) =>
   owner`select batch_id, expected_qty, counted_qty, balance_at_count, moved_since_open, counted_by from stock_count_lines where count_id = ${c} order by batch_id`
 const statusOf = async (c: string) => (await owner`select status from stock_counts where id = ${c}`)[0]!.status as string
 const onHand = async (b: string, loc: string) => Number((await owner`select coalesce(sum(on_hand), 0) as n from stock_balances where batch_id = ${b} and location_id = ${loc}`)[0]!.n)
+
+async function credential(userId: string, premisesId: string) {
+  const doc = randomUUID()
+  await owner`insert into documents (id, organization_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_by)
+    values (${doc}, ${ids.org!}, 'Credential evidence', 'application/pdf', 10, ${'0'.repeat(64)}, ${ids.org! + '/' + doc}, ${userId})`
+  await owner`insert into professional_credentials (organization_id, user_id, premises_id, designation, registration_number, issuing_authority, status, expiry, evidence_document_id, verified_by)
+    values (${ids.org!}, ${userId}, ${premisesId}, 'Pharmacist', ${'DEMO-' + randomUUID().slice(0, 8)}, 'Fictional council (demo)', 'Verified', '2030-12-31', ${doc}, ${ids.owner!})`
+}
 
 describe('AC-14: opening a count sheet', () => {
   it('lists every batch with stock at the location, with the balance then; one open count per location; a repeat is answered', async () => {
@@ -101,6 +111,14 @@ describe('AC-14: opening a count sheet', () => {
       ].sort(),
     )
     await expect(open(loc, 'gm1')).rejects.toEqual(err('HLC01'))
+  })
+
+  it('only a counter at that premises, or the Owner, counts: checked in the database too', async () => {
+    const loc = await location()
+    await expect(open(loc, 'cash1')).rejects.toEqual(err('HLP01'))
+    await expect(open(loc, 'gm2')).rejects.toEqual(err('HLP01'))
+    const { count_id } = await open(loc, 'owner')
+    expect(count_id).toBeTruthy()
   })
 
   it('the app reads counts but never writes the tables itself', async () => {
@@ -183,18 +201,76 @@ describe('AC-14: approval by a second person, then the variances are posted', ()
     expect(await approve(count_id, 'gm1')).toEqual({ posting_id: r.posting_id, replayed: true })
   })
 
+  it('a recount never erases who counted first: they still took part and cannot approve (reviews M1/M3)', async () => {
+    const a = await batch()
+    const loc = await location({ [a]: 6 })
+    const { count_id } = await open(loc, 'io1')
+    await count(count_id, a, 5, 'gm1') // the GM counts the line...
+    await count(count_id, a, 6, 'io1') // ...and the Inventory Officer counts it again
+    await submit(count_id, 'io1')
+    await expect(approve(count_id, 'gm1')).rejects.toEqual(err('HLP01'))
+    const entries = await owner`select counted_by, counted_qty from stock_count_entries where count_id = ${count_id} order by counted_at`
+    expect(entries.map((e) => [e.counted_by, e.counted_qty])).toEqual([
+      [ids.gm1, 5],
+      [ids.io1, 6],
+    ])
+    await expect(owner`update stock_count_entries set counted_qty = 1 where count_id = ${count_id}`).rejects.toThrow(/append-only/)
+  })
+
+  it('a variance needs a reason; at a quarantine location or on a blocked batch, the pharmacist in charge (compliance H2)', async () => {
+    const { count_id } = await submitted()
+    await expect(approve(count_id, 'gm1', null)).rejects.toEqual(err('HLV01'))
+    const a = await batch()
+    const [quar] = await owner`insert into stock_locations (organization_id, premises_id, name, kind, sellable) values (${ids.org!}, ${ids.prem1!}, ${'Q ' + randomUUID().slice(0, 4)}, 'Quarantine', false) returning id`
+    await receive(a, 4, quar!.id)
+    const q = await open(quar!.id)
+    await count(q.count_id, a, 3)
+    await submit(q.count_id)
+    await expect(approve(q.count_id, 'gm1')).rejects.toEqual(err('HLA01'))
+    await expect(approve(q.count_id, 'pic1')).rejects.toEqual(err('HLA01')) // the PIC role without a credential there
+    await credential(ids.pic1!, ids.prem1!)
+    await approve(q.count_id, 'pic1')
+    // A blocked batch on a sellable shelf: the pharmacist in charge too.
+    const blocked = await submitted()
+    await owner`update stock_batches set status = 'Recalled' where id = ${blocked.a}`
+    await expect(approve(blocked.count_id, 'gm1')).rejects.toEqual(err('HLA01'))
+    await approve(blocked.count_id, 'pic1')
+  })
+
+  it('a sale made before a line was counted but synced after it means a recount, not a double deduction (security H3)', async () => {
+    const a = await batch()
+    const loc = await location({ [a]: 10 })
+    const { count_id } = await open(loc)
+    const soldAt = new Date(Date.now() - 1000).toISOString()
+    await count(count_id, a, 8) // the shelf already shows the offline sale of 2
+    await submit(count_id)
+    // The offline sale reaches the server now, with the counter's earlier time.
+    const [term] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by) values (${ids.org!}, ${ids.prem1!}, ${'R' + randomUUID().slice(0, 4)}, 'Counter', ${ids.gm1!}) returning id`
+    const event = randomUUID()
+    await owner`insert into offline_sync_events (event_id, organization_id, terminal_id, sequence, schema_version, event_type, payload, status, outcome,
+        premises_id, actor_user_id, occurred_at, synced_by_user_id)
+      values (${event}, ${ids.org!}, ${term!.id}, 1, 1, 'sale.committed', '{}'::jsonb, 'pending', '{}'::jsonb, ${ids.prem1!}, ${ids.io1!}, ${soldAt}, ${ids.io1!})`
+    await asA((t) => t`select * from post_stock(${event}, 'sale', 'SALE-OFFLINE', ${ids.io1!}, null, ${soldAt}, true, ${t.json([{ movement_type: 'sale', location_id: loc, batch_id: a, quantity: -2 }])})`)
+    await expect(approve(count_id, 'gm1')).rejects.toEqual(err('HLC02'))
+    expect(await onHand(a, loc)).toBe(8)
+  })
+
   it('nobody approves a count they took part in, the Owner included; nor an Inventory Officer, nor an approver elsewhere', async () => {
     const { count_id } = await submitted(['owner', 'io1'])
     for (const who of ['owner', 'io1', 'io1b', 'gm2']) await expect(approve(count_id, who)).rejects.toEqual(err('HLP01'))
     await approve(count_id, 'pic1')
   })
 
-  it('post_stock accepts a count posting only for a submitted count, with exactly its variances', async () => {
+  it('a count\'s variances are posted only by approving it, never by post_stock directly, and never reversed (security H2, compliance H1)', async () => {
     const { a, loc, count_id } = await submitted()
     const post = (lines: unknown[], doc = count_id) =>
       asA((t) => t`select * from post_stock(${randomUUID()}, 'stock_count', ${doc}, ${ids.gm1!}, 'Stock count', null, false, ${t.json(lines as postgres.JSONValue)})`)
-    await expect(post([{ movement_type: 'count_variance', location_id: loc, batch_id: a, quantity: 50 }])).rejects.toEqual(err('HLV01'))
-    await expect(post([{ movement_type: 'count_variance', location_id: loc, batch_id: a, quantity: -1 }], randomUUID())).rejects.toEqual(err('HLV01'))
+    // Even exactly its variances (-1) are refused.
+    await expect(post([{ movement_type: 'count_variance', location_id: loc, batch_id: a, quantity: -1 }])).rejects.toEqual(err('HLV01'))
+    await expect(asA((t) => t`select * from post_stock_core(${randomUUID()}, 'stock_count', ${count_id}, ${ids.gm1!}, 'x', null, false, '[]'::jsonb)`)).rejects.toThrow(/permission denied/)
+    const r = await approve(count_id, 'gm1')
+    await expect(asA((t) => t`select * from reverse_stock_posting(${randomUUID()}, ${r.posting_id}, ${ids.pic1!}, 'Counted wrong')`)).rejects.toEqual(err('HLR01'))
+    expect(await onHand(a, loc)).toBe(17)
   })
 
   it('a rejected count posts nothing and frees the location for a new sheet', async () => {

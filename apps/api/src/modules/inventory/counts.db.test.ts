@@ -119,9 +119,28 @@ describe('AC-14: a blind count, enforced in the API', () => {
     const here = inventory.rows.filter((r) => r.location.id === location)
     expect(here.length).toBeGreaterThan(0)
     expect(here.every((r) => r.hiddenForCount && r.onHand === null)).toBe(true)
-    // Someone not counting it still sees the quantities.
+    // Another counter at that premises is hidden too, before entering a figure (security M3); an approver who
+    // takes no part still sees the quantities.
+    const io2View = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.io2! })).json() as { rows: Array<{ location: { id: string }; hiddenForCount: boolean }> }
+    expect(io2View.rows.filter((r) => r.location.id === location).every((r) => r.hiddenForCount)).toBe(true)
     const gmView = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.gm! })).json() as { rows: Array<{ location: { id: string }; onHand: number | null }> }
     expect(gmView.rows.filter((r) => r.location.id === location).map((r) => r.onHand).sort()).toEqual([20, 5].sort())
+  })
+
+  it('a cancelled sheet stays blind to everyone; a rejected one to whoever took part (reviews of PR B)', async () => {
+    const { location, batches } = await stocked([9])
+    const sheet = (await open('io', location)).json() as Count
+    await act('io', sheet.id, 'cancel', { reason: 'Wrong shelf' })
+    const cancelled = (await get('io', sheet.id)).json() as Count
+    expect(cancelled.blind).toBe(true)
+    for (const l of cancelled.lines) expect(l).not.toHaveProperty('expectedQty')
+    expect(((await get('gm', sheet.id)).json() as Count).blind).toBe(true)
+    const again = (await open('io', location)).json() as Count
+    await count('io', again.id, batches[0]!, 9)
+    await act('io', again.id, 'submit')
+    await act('gm', again.id, 'reject', { reason: 'Recount the top shelf' })
+    expect(((await get('io', again.id)).json() as Count).blind).toBe(true)
+    expect(((await get('pic', again.id)).json() as Count).blind).toBe(false)
   })
 
   it('one sheet per location at a time; a Cashier does not count; a repeat of the same open is answered', async () => {
@@ -154,10 +173,16 @@ describe('AC-14: counting, approval by a second person, variances posted', () =>
     // Nobody who took part approves; nor an approver elsewhere.
     expect((await act('io', sheet.id, 'approve')).statusCode).toBe(403)
     expect((await act('gm_two', sheet.id, 'approve')).statusCode).toBe(403)
-    const approved = await act('gm', sheet.id, 'approve')
+    // A variance needs a reason (spec §7.1).
+    expect(code(await act('gm', sheet.id, 'approve'))).toBe('reason_required')
+    const approved = await act('gm', sheet.id, 'approve', { reason: 'One pack missing, checked twice' })
     expect(approved.statusCode).toBe(200)
-    expect(approved.json()).toMatchObject({ status: 'Approved' })
-    expect((await act('gm', sheet.id, 'approve')).statusCode).toBe(200) // a repeat is answered
+    expect(approved.json()).toMatchObject({ status: 'Approved', decisionReason: 'One pack missing, checked twice' })
+    expect((await act('gm', sheet.id, 'approve', { reason: 'One pack missing, checked twice' })).statusCode).toBe(200) // a repeat is answered
+    // A count is never reversed: a wrong one is corrected by a new count.
+    const posting = (approved.json() as { postingId: string }).postingId
+    const rev = await call('POST', `${I}/postings/${posting}/reverse`, { jar: jars.pic!, body: { idempotencyKey: randomUUID(), reason: 'Counted wrong' } })
+    expect(code(rev)).toBe('reversal_not_allowed')
     const [bal] = await owner`select on_hand from stock_balances where batch_id = ${a} and location_id = ${location}`
     expect(bal!.on_hand).toBe(17)
     // Decided: the inventory is visible to the counter again.
@@ -188,7 +213,7 @@ describe('AC-14: counting, approval by a second person, variances posted', () =>
     await count('io', sheet.id, batches[0]!, 0)
     await act('io', sheet.id, 'submit')
     await sell(batches[0]!, 3, location)
-    expect(code(await act('gm', sheet.id, 'approve'))).toBe('insufficient_stock')
+    expect(code(await act('gm', sheet.id, 'approve', { reason: 'Five missing' }))).toBe('insufficient_stock')
   })
 
   it('counts are listed per premises for staff who may view it', async () => {
