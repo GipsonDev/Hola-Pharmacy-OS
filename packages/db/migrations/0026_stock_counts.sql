@@ -334,6 +334,7 @@ declare
   c public.stock_counts;
   variances jsonb;
   posted uuid;
+  bat uuid;
 begin
   perform public.stock_count_actor(p_actor, org);
   select * into c from public.stock_counts s where s.id = p_count and s.organization_id = org for update;
@@ -353,12 +354,12 @@ begin
   -- pharmacist gate and the posting (security re-review M-A, L-B). post_stock_core's own locks are then no-ops.
   perform 1 from public.stock_batches b
   where b.id in (select l.batch_id from public.stock_count_lines l where l.count_id = c.id) order by b.id for share;
-  insert into public.stock_balances (organization_id, location_id, batch_id, on_hand)
-  select org, c.location_id, l.batch_id, 0 from public.stock_count_lines l where l.count_id = c.id order by l.batch_id
-  on conflict (location_id, batch_id) do nothing;
-  perform 1 from public.stock_balances b
-  where b.location_id = c.location_id and b.batch_id in (select l.batch_id from public.stock_count_lines l where l.count_id = c.id)
-  order by b.location_id, b.batch_id for update;
+  -- One balance at a time, in order, creating it if missing, exactly as post_stock_core does (re-check, info 3).
+  for bat in select l.batch_id from public.stock_count_lines l where l.count_id = c.id order by l.batch_id loop
+    insert into public.stock_balances (organization_id, location_id, batch_id, on_hand)
+    values (org, c.location_id, bat, 0) on conflict (location_id, batch_id) do nothing;
+    perform 1 from public.stock_balances b where b.location_id = c.location_id and b.batch_id = bat for update;
+  end loop;
   -- A movement that happened before a line was counted but reached the server only after it (an offline sale synced
   -- late) is already in the count: posting the variance would take it twice. Recount (security review H3).
   if exists (select 1 from public.stock_count_lines l join public.inventory_movements m
@@ -816,7 +817,7 @@ begin
     raise exception 'A count''s variances are posted only by approving the count' using errcode = 'HLV01';
   end if;
   -- The key prefix is the approval's: a posting cannot take it and leave the count unapprovable (re-review L-A).
-  if p_idempotency_key like 'stock\_count:%' then
+  if starts_with(p_idempotency_key, 'stock_count:') then
     raise exception 'The idempotency key prefix stock_count: is reserved' using errcode = 'HLV01';
   end if;
   return query select * from public.post_stock_core(p_idempotency_key, p_document_type, p_document_id, p_actor, p_reason,
@@ -853,7 +854,7 @@ begin
   if p_reason is null or length(btrim(p_reason)) not between 3 and 200 or length(p_reason) > 200 then
     raise exception 'A reversal needs a reason of 3 to 200 characters' using errcode = 'HLV01';
   end if;
-  if p_idempotency_key like 'stock\_count:%' then
+  if starts_with(p_idempotency_key, 'stock_count:') then
     raise exception 'The idempotency key prefix stock_count: is reserved' using errcode = 'HLV01';
   end if;
   hash := encode(sha256(convert_to(jsonb_build_object(
