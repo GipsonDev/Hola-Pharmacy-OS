@@ -6,6 +6,7 @@ import { access, useMe, usePremises } from '../lib/premises.tsx'
 import { AuditLog } from './audit.tsx'
 import { CatalogueList, ProductDetail } from './catalogue.tsx'
 import { CredentialsSection } from './credentials.tsx'
+import { BatchScreen, InventoryTabs, OpeningStockScreen, StockScreen } from './inventory.tsx'
 import { OrganizationSetup } from './organization.tsx'
 import { PeopleList, PersonDetail } from './people.tsx'
 import { PremisesDetail, PremisesList } from './premises.tsx'
@@ -90,6 +91,24 @@ export const CataloguePage = () => (
 export const ProductPage = ({ productId }: { productId: string }) => (
   <Page section="catalogue">
     <ProductDetail productId={productId} />
+  </Page>
+)
+export const InventoryPage = () => (
+  <Page section="inventory">
+    <InventoryTabs />
+    <StockScreen />
+  </Page>
+)
+export const OpeningStockPage = () => (
+  <Page section="inventory">
+    <InventoryTabs />
+    <OpeningStockScreen />
+  </Page>
+)
+export const BatchPage = ({ batchId }: { batchId: string }) => (
+  <Page section="inventory">
+    <InventoryTabs />
+    <BatchScreen batchId={batchId} />
   </Page>
 )
 export const AuditPage = () => (

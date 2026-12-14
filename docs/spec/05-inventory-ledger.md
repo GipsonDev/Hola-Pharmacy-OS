@@ -152,3 +152,13 @@
   - an offline sale made before a line was counted that syncs only **after** the count was approved is deducted twice (the count already saw it, and the count cannot be reversed): stock shows too low until the next count, and nothing flags it yet. Sync replay is to post the sale with an automatic correction linked to it and to the count, accepted with an exception and flagged for review (backlog, Phase 4). Until then the approver is warned about terminals that have not synced (below);
   - a terminal's clock may run up to 5 minutes fast (the sync allowance), which can hide such a late sale from the recount check.
 - **Not yet:** counts at a warehouse (no premises); the condition of stock found (damaged, expired) and per-line reason codes (backlog); the count screens (PR C).
+
+## As built (Phase 2 Step 2.5 PR C1: inventory screens, decided 15 Dec 2026)
+
+- **Inventory section** in the back office for staff assigned to a premises and the Owner (`backOfficeSections`), at the premises chosen in the selector. The API checks every read and change.
+- **Stock screen:** one row per product, batch and location, with the five columns exactly as the API gives them (physical = available + reserved + quarantined + expired). Badges mark an expired batch, one expiring within 90 days (`EXPIRY_WARNING_DAYS`, the same horizon as the licence and credential reminders), a blocked batch, a non-sellable location and a balance below zero. Filters: location, blocked or expired only, product search.
+  - A location the caller is counting shows "Counting in progress", with no quantities and no actions.
+  - **Move to quarantine** (to a quarantine location, with a quantity and a reason): for the roles `canPostStock` allows. **Release** from a quarantine location: offered to the Superintendent / PIC there, disabled with the reason when their own Pharmacist credential there is not valid and verified, or when the batch is blocked or expired. One idempotency key per attempt: a retry after a failure sends the same key.
+- **Batch page** (for whoever may read batches): expiry, status and reason, where it is held (a location the caller is counting is listed locked, with no quantity: the API returns it so), the status history, and a status change offering only the moves `canChangeBatchStatus` allows. Unblocking is shown to the pharmacist-in-charge role and disabled, with the reason, without a valid credential.
+- **Opening stock:** find a product, enter the batch number and expiry (the same batch is returned if it exists), a location and a quantity in base units or in packs. The total in base units is shown before posting; only base units are posted.
+- **Not offered:** stock adjustments (decision pending, backlog) and reversals.
