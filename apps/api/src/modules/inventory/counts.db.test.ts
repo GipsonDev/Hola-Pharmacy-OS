@@ -234,6 +234,47 @@ describe('AC-14: counting, approval by a second person, variances posted', () =>
 })
 
 describe('audit (AC-27)', () => {
+  it('the approver is warned about each terminal at that premises not synced since the sheet was opened (a warning, not a block)', async () => {
+    // Registered, then enrolled (a terminal is active only by enrolment, with a key).
+    const terminal = async (label: string) => {
+      const [k] = await owner`insert into terminals (organization_id, premises_id, register_code, label, created_by)
+        values (${ids.org!}, ${ids.one!}, ${'T' + randomUUID().slice(0, 6)}, ${label}, ${ids.user_gm!}) returning id`
+      await owner`update terminals set status = 'active', public_key = '{"kty":"EC"}'::jsonb, enrolled_at = now() where id = ${k!.id}`
+      return k!.id as string
+    }
+    const event = (terminalId: string, receivedAt: string | null) =>
+      owner`insert into offline_sync_events (event_id, organization_id, terminal_id, sequence, schema_version, event_type, payload, status, outcome,
+          premises_id, actor_user_id, occurred_at, synced_by_user_id, received_at)
+        values (${randomUUID()}, ${ids.org!}, ${terminalId}, ${Math.floor(Math.random() * 1e9)}, 1, 'sale.committed', '{}'::jsonb, 'accepted', '{}'::jsonb,
+          ${ids.one!}, ${ids.user_io!}, now() - interval '2 hours', ${ids.user_io!}, coalesce(${receivedAt}::timestamptz, now()))`
+    const synced = await terminal('Front counter')
+    const stale = await terminal('Back counter')
+    const never = await terminal('New tablet')
+    await event(synced, new Date(Date.now() - 3_600_000).toISOString())
+    await event(stale, new Date(Date.now() - 3_600_000).toISOString())
+    const { location, batches } = await stocked([4])
+    const sheet = (await open('io', location)).json() as Count
+    await event(synced, null) // synced again after the sheet was opened
+    await count('io', sheet.id, batches[0]!, 3)
+    await act('io', sheet.id, 'submit')
+    type Terminal = { terminalId: string; label: string; lastSyncedAt: string | null; notSyncedSinceOpen: boolean }
+    const mine = (v: { terminals: Terminal[] }) => new Map(v.terminals.filter((k) => [synced, stale, never].includes(k.terminalId)).map((k) => [k.terminalId, k]))
+    const seen = mine((await get('gm', sheet.id)).json() as { terminals: Terminal[] })
+    expect(seen.get(synced)).toMatchObject({ label: 'Front counter', notSyncedSinceOpen: false })
+    expect(seen.get(stale)).toMatchObject({ notSyncedSinceOpen: true })
+    expect(seen.get(stale)!.lastSyncedAt).not.toBeNull()
+    expect(seen.get(never)).toMatchObject({ lastSyncedAt: null, notSyncedSinceOpen: true })
+    // Not a block: it is approved, and the answer keeps the warning as it was at approval.
+    const approved = await act('gm', sheet.id, 'approve', { reason: 'One pack missing, checked twice' })
+    expect(approved.statusCode).toBe(200)
+    const answer = approved.json() as Count & { terminals: Terminal[] }
+    expect(answer.status).toBe('Approved')
+    expect(mine(answer).get(stale)).toMatchObject({ notSyncedSinceOpen: true })
+    // A decided count no longer lists them (the warning was for the decision).
+    expect(((await get('gm', sheet.id)).json() as { terminals: Terminal[] }).terminals).toEqual([])
+    await owner`update terminals set status = 'revoked', revoked_at = now(), revoked_by = ${ids.user_gm!}, revoked_reason = 'test done' where id in (${synced}, ${stale}, ${never})`
+  })
+
   it('counts opened, submitted, approved, rejected and cancelled are in the chain, which still verifies', async () => {
     const actions = await withTenant(api, ids.org!, (t) => t`select distinct action from audit_events where action like 'inventory.count_%'`)
     expect(actions.map((a) => a.action as string).sort()).toEqual(

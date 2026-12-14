@@ -380,6 +380,21 @@ describe('AC-14: counts under concurrency (security re-review of PR B)', () => {
     expect(await submit(count_id)).toEqual([{ replayed: true }]) // a repeat of the submit, after the decision, is answered
   })
 
+  it('two people open a count for the same location at the same time: exactly one succeeds', async () => {
+    const a = await batch()
+    const loc = await location({ [a]: 3 })
+    // io1's open is written but not committed when io1b's starts; io1b's then waits on the one-open-per-location index.
+    const first = held((t) => t`select * from open_stock_count(${randomUUID()}, ${loc}, ${ids.io1!})`)
+    const holder = await first.pid
+    const second = open(loc, 'io1b')
+    await blockedBy(holder)
+    first.release()
+    await first.done
+    await expect(second).rejects.toEqual(err('HLC01'))
+    const sheets = await owner`select opened_by, status from stock_counts where location_id = ${loc}`
+    expect(sheets.map((r) => [r.opened_by, r.status])).toEqual([[ids.io1, 'Open']])
+  })
+
   it('the stock_count: key prefix is the approval\'s: no posting or reversal can take it (L-A)', async () => {
     const a = await batch()
     const loc = await location()

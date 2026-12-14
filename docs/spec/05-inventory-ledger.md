@@ -140,6 +140,7 @@
   - **Never reversed:** a count's posting is never reversed (a wrong count is corrected by a new count).
   - **Recount:** an approval is refused when a movement made before a line was counted reached the server only after it (an offline sale synced late: the count already saw it), and when it would take a balance below zero (stock sold since the count). Recording a line waits for any posting in flight on that batch and location, and approval locks the count's batches and balances before checking, so a sync still in flight is waited for and seen.
   - The idempotency key prefix `stock_count:` is the approval's own: no other posting or reversal may use it.
+  - **Terminals not synced:** while a count is open or submitted, its view lists each active terminal at that premises with when the server last received an event from it, and flags any that has sent nothing since the sheet was opened (a sale made offline during the count may still arrive). It is a warning, not a block; the approval's answer keeps the list as it was, and its audit record names the flagged terminals. A terminal that made no sale sends nothing, so a flag means "check", not "sales are waiting".
   - Rejecting needs a reason and posts nothing.
   - An open sheet is cancelled, with a reason, by whoever opened it or an approver there.
 - **Counts never edit history:** a decided count never changes; counts and lines are never deleted. The app reads the count tables and changes them only through the database functions.
@@ -148,6 +149,6 @@
 - **Known limits:**
   - someone can read the inventory before a sheet is opened; the audit log (Owner, GM) still holds batch holdings and postings from which balances can be rebuilt;
   - a line entry has no idempotency key: a stale retry can record an earlier figure again (it is kept in the entries, and the approver sees who counted what);
-  - an offline sale made before a line was counted that syncs only **after** the count was approved is deducted twice (the count already saw it, and the count cannot be reversed): stock shows too low until the next count, and nothing flags it yet. Sync replay is to treat it as accepted with an exception and ask for a recount (backlog, Phase 4);
+  - an offline sale made before a line was counted that syncs only **after** the count was approved is deducted twice (the count already saw it, and the count cannot be reversed): stock shows too low until the next count, and nothing flags it yet. Sync replay is to post the sale with an automatic correction linked to it and to the count, accepted with an exception and flagged for review (backlog, Phase 4). Until then the approver is warned about terminals that have not synced (below);
   - a terminal's clock may run up to 5 minutes fast (the sync allowance), which can hide such a late sale from the recount check.
 - **Not yet:** counts at a warehouse (no premises); the condition of stock found (damaged, expired) and per-line reason codes (backlog); the count screens (PR C).

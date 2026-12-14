@@ -5,6 +5,7 @@ import { withTenant, type TransactionSql } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
 import { productLabels } from '../catalogue/sale-facts.ts'
+import { terminalSyncTimes } from '../sync/status.ts'
 import { InventoryError, type InventoryDeps } from './posting.ts'
 
 /**
@@ -39,6 +40,19 @@ export type CountLineView = {
   syncedLate?: boolean
 }
 
+/**
+ * A terminal at the count's premises and when it last synced. notSyncedSinceOpen: nothing received from it since
+ * the sheet was opened, so a sale made offline during the count may still arrive (a warning to the approver, not a
+ * block).
+ */
+export type CountTerminalView = {
+  terminalId: string
+  registerCode: string
+  label: string
+  lastSyncedAt: string | null
+  notSyncedSinceOpen: boolean
+}
+
 export type CountView = {
   id: string
   premisesId: string
@@ -55,6 +69,8 @@ export type CountView = {
   postingId: string | null
   /** true: expected quantities and variances are withheld from the caller. */
   blind: boolean
+  /** While the count is undecided, and in the approval's answer as they were when it was approved; else empty. */
+  terminals: CountTerminalView[]
   lines: CountLineView[]
 }
 
@@ -102,6 +118,14 @@ async function loadCount(t: TransactionSql, c: Caller, id: string): Promise<Coun
   const reviewer = canApproveCount(c.access, r.premises_id as string, { openedBy: r.opened_by as string, submittedBy: ts(r.submitted_by), countedBy })
   const blind = !(status === 'Approved' || ((status === 'Submitted' || status === 'Rejected') && reviewer))
   const labels = await productLabels(t, lines.map((l) => l.product_id as string))
+  const openedAt = r.opened_at as string
+  const terminals: CountTerminalView[] =
+    status === 'Open' || status === 'Submitted'
+      ? (await terminalSyncTimes(t, r.premises_id as string)).map((k) => ({
+          ...k,
+          notSyncedSinceOpen: k.lastSyncedAt === null || Date.parse(k.lastSyncedAt) < Date.parse(openedAt),
+        }))
+      : []
   return {
     id: r.id as string,
     premisesId: r.premises_id as string,
@@ -117,6 +141,7 @@ async function loadCount(t: TransactionSql, c: Caller, id: string): Promise<Coun
     decisionReason: ts(r.decision_reason),
     postingId: ts(r.posting_id),
     blind,
+    terminals,
     lines: lines.map((l) => {
       const p = labels.get(l.product_id as string)
       const counted = l.counted_qty === null ? null : Number(l.counted_qty)
@@ -213,7 +238,7 @@ export async function getCount(deps: InventoryDeps, c: Caller, id: string): Prom
 }
 
 /** The counts at a premises, newest first (without lines). */
-export async function listCounts(deps: InventoryDeps, c: Caller, premisesId: string): Promise<{ counts: Array<Omit<CountView, 'lines' | 'blind'>> }> {
+export async function listCounts(deps: InventoryDeps, c: Caller, premisesId: string): Promise<{ counts: Array<Omit<CountView, 'lines' | 'blind' | 'terminals'>> }> {
   if (!canViewPremises(c.access, premisesId)) throw new InventoryError(403, 'not_permitted')
   return withTenant(deps.sql, c.organizationId, async (t) => {
     const rows = await t`select k.id, k.premises_id, k.location_id, l.name as location_name, k.status, k.opened_by, k.submitted_by, k.decided_by,
@@ -298,8 +323,11 @@ export async function approveCount(deps: InventoryDeps, c: Caller, id: string, i
       if (err.code === 'HLA01') throw new InventoryError(403, 'count_needs_pharmacist')
       refused(e, 'count_not_submitted')
     }
-    const after = await loadCount(t, c, before.id)
-    if (r!.replayed !== true) await audit(t, c, after, 'inventory.count_approved', {}, reason ?? undefined)
+    // The terminals as they were when it was approved: the screen warns about any not synced since the sheet was
+    // opened, and the audit keeps which ones they were.
+    const after = { ...(await loadCount(t, c, before.id)), terminals: before.terminals }
+    const unsynced = before.terminals.filter((k) => k.notSyncedSinceOpen).map((k) => k.terminalId)
+    if (r!.replayed !== true) await audit(t, c, after, 'inventory.count_approved', { terminalsNotSyncedSinceOpen: unsynced }, reason ?? undefined)
     return after
   })
 }
