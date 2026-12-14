@@ -1,5 +1,6 @@
 import type { AppRole, BatchStatus } from '@hola/domain'
 import { canApprove } from './access.ts'
+import { pharmacistInChargeAt, type CredentialFacts } from './credentials.ts'
 import type { StaffAccess } from './identity.ts'
 import { stockBuckets } from './stock.ts'
 
@@ -148,7 +149,8 @@ const STOCK_APPROVERS: ReadonlyArray<AppRole> = (['Owner', 'General Manager', 'S
 const POSTERS: Readonly<Record<StockDocumentKind | 'reversal', ReadonlyArray<AppRole>>> = {
   opening_stock: STOCK_APPROVERS,
   adjustment: STOCK_APPROVERS,
-  release: STOCK_APPROVERS,
+  // Releasing stock out of a quarantine location is a professional decision: canReleaseStock (Step 2.5).
+  release: [],
   reversal: STOCK_APPROVERS,
   purchase_receipt: [...STOCK_APPROVERS, 'Inventory Officer'],
   quarantine: [...STOCK_APPROVERS, 'Inventory Officer'],
@@ -164,4 +166,13 @@ export function canPostStock(s: StaffAccess, kind: StockDocumentKind | 'reversal
   return s.assignments.some(
     (a) => allowed.includes(a.role) && (a.role === 'Owner' ? a.premisesId === null : premisesId !== null && a.premisesId === premisesId),
   )
+}
+
+/**
+ * Who may release stock out of a quarantine location back into sellable stock (Step 2.5, decided 14 Dec 2026,
+ * provisional until the superintendent pharmacist signs off): the pharmacist in charge at that premises, never
+ * an app role alone (non-negotiable 6). Replaces canPostStock for 'release'.
+ */
+export function canReleaseStock(staff: StaffAccess, credentials: ReadonlyArray<CredentialFacts>, premisesId: string, today: string): boolean {
+  return pharmacistInChargeAt(staff, credentials, premisesId, today)
 }
