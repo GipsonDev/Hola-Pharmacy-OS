@@ -53,6 +53,8 @@ export type BatchHistoryEntry = {
 
 /** Where the batch is held now, by premises (or warehouse) and location (AC-15: located). */
 export type BatchHoldingRow = { premisesId: string | null; warehouseId: string | null; locationId: string; locationName: string; onHand: number }
+/** A holding as the caller sees it: at a location they are counting, listed with no quantity (blind count). */
+export type BatchHoldingView = Omit<BatchHoldingRow, 'onHand'> & { onHand: number | null; hiddenForCount: boolean }
 
 const ISO = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
 const BATCH_COLUMNS = (t: TransactionSql) => t`id, product_id, batch_number, expiry::text as expiry, status, status_reason,
@@ -207,7 +209,7 @@ export async function changeBatchStatus(
  * A batch with where it is held now and every status it has had (AC-15: located). For whoever may create batches:
  * the history names people and reasons (security review L4).
  */
-export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: string): Promise<BatchView & { holdings: BatchHoldingRow[]; history: BatchHistoryEntry[] }> {
+export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: string): Promise<BatchView & { holdings: BatchHoldingView[]; history: BatchHistoryEntry[] }> {
   if (!canReadBatch(c.access)) throw new InventoryError(403, 'not_permitted')
   return withTenant(deps.sql, c.organizationId, async (t) => {
     const batch = await loadBatch(t, batchId)
@@ -217,12 +219,25 @@ export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: strin
     return {
       ...batch,
       // Stock at the premises the caller may see; the Owner sees every premises and warehouse (compliance N2).
-      // ... and never at a location the caller is counting (blind count, Step 2.5 PR B).
+      // ... and never the quantity at a location the caller is counting (blind count, Step 2.5 PR B): listed, locked,
+      // as on the inventory screen (Step 2.5 PR C1).
+      // A counted location is listed whenever the inventory read lists it (any balance or reservation, below zero
+      // too), so the two reads together never tell a counter its sign (security check of PR C1, L1).
       holdings: await (async () => {
         const counting = await locationsHiddenFrom(t, c.access)
-        return (await holdingsOf(t, batch.id)).filter(
-          (h) => !counting.has(h.locationId) && (h.premisesId ? canViewPremises(c.access, h.premisesId) : c.roles.includes('Owner')),
-        )
+        const rows = await t`select l.premises_id, l.warehouse_id, l.id, l.name, b.on_hand from stock_balances b join stock_locations l on l.id = b.location_id
+          where b.batch_id = ${batch.id} and (b.on_hand <> 0 or b.reserved <> 0) order by l.premises_id nulls last, l.name`
+        return rows
+          .map((r) => ({
+            premisesId: (r.premises_id as string | null) ?? null,
+            warehouseId: (r.warehouse_id as string | null) ?? null,
+            locationId: r.id as string,
+            locationName: r.name as string,
+            onHand: Number(r.on_hand),
+          }))
+          .filter((h) => (h.premisesId ? canViewPremises(c.access, h.premisesId) : c.roles.includes('Owner')))
+          .filter((h) => counting.has(h.locationId) || h.onHand > 0)
+          .map((h): BatchHoldingView => (counting.has(h.locationId) ? { ...h, onHand: null, hiddenForCount: true } : { ...h, hiddenForCount: false }))
       })(),
       history: history.map((h) => ({
         fromStatus: (h.from_status as BatchStatus | null) ?? null,
