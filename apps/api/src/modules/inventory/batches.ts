@@ -176,7 +176,8 @@ export async function changeBatchStatus(
     } catch (e) {
       const code = (e as { code?: string }).code
       if (code === 'HLB01') throw new InventoryError(409, 'batch_changed')
-      if (code === 'HLK01') throw new InventoryError(409, 'idempotency_key_reused')
+      // HLK01, or the same key used on another batch at the same moment (the history's unique key).
+      if (code === 'HLK01' || code === '23505') throw new InventoryError(409, 'idempotency_key_reused')
       if (code === 'HLA01' || code === 'HLT01') throw new InventoryError(403, 'not_permitted')
       if (code === '23514') throw new InventoryError(409, 'batch_move_not_allowed')
       throw e

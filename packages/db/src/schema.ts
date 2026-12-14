@@ -208,6 +208,8 @@ export const stockBatches = pgTable('stock_batches', {
   statusChangedBy: uuid('status_changed_by'),
   statusReason: text('status_reason'),
   statusReference: text('status_reference'),
+  statusIdempotencyKey: text('status_idempotency_key'),
+  statusRequestHash: text('status_request_hash'),
   statusChangedAt: timestamp('status_changed_at', { withTimezone: true }),
 })
 
@@ -222,6 +224,8 @@ export const stockBatchStatusChanges = pgTable('stock_batch_status_changes', {
   reason: text('reason'),
   reference: text('reference'),
   credentialIds: uuid('credential_ids').array(),
+  idempotencyKey: text('idempotency_key'),
+  requestHash: text('request_hash'),
   changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
 })
 

@@ -114,4 +114,6 @@
 - **Known limits:**
   - an actor's Active status is read without locking the user row, so a change racing a suspension can commit (security review L3);
   - who may block or recall a whole batch (Owner, PIC at a holding premises) is checked by the API against holdings read just before; unblocking is re-checked under the lock by the database, and an error is always towards blocking (compliance re-check N3);
+  - a retried status change is checked against who may make it with the batch's holdings as they are now, so a retry after the holdings changed may be refused although the change was applied (as for postings: answered only to someone who may make it now);
+  - two requests with one opening-stock key, with a sale committing between them, may give the second a refusal instead of the replay (a client retrying while the first is still in flight);
   - opening stock is refused at a premises with a recorded offline sale, but an offline sale made before an opening stock and synced after it, or still unsynced, cannot be known; and the premises of a recorded sale event is as the counter claimed it (compliance re-check N5, security re-check N6).

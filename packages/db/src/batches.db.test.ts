@@ -95,6 +95,16 @@ const post = (type: string, lines: unknown[], key = randomUUID(), actor = ids.gm
 const line = (movementType: string, batchId: string, quantity: number, location = ids.store1_a!) => ({ movement_type: movementType, location_id: location, batch_id: batchId, quantity })
 const err = (code: string) => expect.objectContaining({ code })
 
+/** Waits until some session is blocked by the session `pid` (scoped to this test's transactions, not database-wide). */
+async function blockedBy(pid: number) {
+  for (let i = 0; i < 150; i++) {
+    const [w] = await owner`select count(*)::int as n from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`
+    if (w!.n > 0) return
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  throw new Error('the other session never waited on the lock')
+}
+
 describe('AC-07: a batch\'s status moves only as allowed, with a dated history', () => {
   it('a new batch starts Available; each change is recorded with who, when and why', async () => {
     const b = await batch()
@@ -168,17 +178,18 @@ describe('AC-07, non-negotiable 6: unblocking a batch needs the pharmacist in ch
     // A receipt at premises 2 is in flight (its transaction holds the batch) while pic1, in charge at premises 1 only, unblocks.
     let release: () => void = () => {}
     const held = new Promise<void>((r) => (release = r))
+    let posted: (pid: number) => void = () => {}
+    const receiptPosted = new Promise<number>((r) => (posted = r))
     const receipt = asA(async (t) => {
       await t`select * from post_stock(${randomUUID()}, 'purchase_receipt', 'GRN-RACE', ${ids.gm1!}, null, null, false, ${t.json([line('purchase_receipt', b, 3, ids.store2_a!)] as postgres.JSONValue)})`
+      const [me] = await t`select pg_backend_pid() as pid`
+      posted(me!.pid as number)
       await held
     })
+    // The receipt holds the batch first; only then does the unblock start (the order is forced, not hoped for).
+    const holder = await receiptPosted
     const unblock = setStatus(b, 'Available', ids.pic1!, 'Supplier confirmed')
-    // Wait until the unblock is waiting on the batch row, then let the receipt commit.
-    for (let i = 0; i < 100; i++) {
-      const [w] = await owner`select count(*)::int as n from pg_locks where locktype = 'tuple' and not granted or (locktype = 'transactionid' and not granted)`
-      if (w!.n > 0) break
-      await new Promise((r) => setTimeout(r, 20))
-    }
+    await blockedBy(holder)
     release()
     await receipt
     await expect(unblock).rejects.toEqual(err('HLA01'))
@@ -342,20 +353,17 @@ describe('opening stock (owner\'s review of PR #37): once per batch and location
     // The sale's transaction holds the premises' lock (shared) until the opening stock is seen waiting for it.
     let finish: () => void = () => {}
     const done = new Promise<void>((r) => (finish = r))
-    let posted: () => void = () => {}
-    const salePosted = new Promise<void>((r) => (posted = r))
+    let posted: (pid: number) => void = () => {}
+    const salePosted = new Promise<number>((r) => (posted = r))
     const sale = asA(async (t) => {
       await t`select * from post_stock(${randomUUID()}, 'sale', 'SALE-1', ${ids.gm1!}, null, null, false, ${t.json([line('sale', sold, -1, a!.id)] as postgres.JSONValue)})`
-      posted()
+      const [me] = await t`select pg_backend_pid() as pid`
+      posted(me!.pid as number)
       await done
     })
-    await salePosted
+    const holder = await salePosted
     const opening = post('opening_stock', [line('adjustment', counted, 5, c!.id)])
-    for (let i = 0; i < 100; i++) {
-      const [w] = await owner`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`
-      if (w!.n > 0) break
-      await new Promise((r) => setTimeout(r, 20))
-    }
+    await blockedBy(holder)
     finish()
     await sale
     await expect(opening).rejects.toEqual(err('HLO01'))
