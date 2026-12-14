@@ -29,7 +29,7 @@ async function organization(name: string) {
     values (${o!.id}, ${le!.id}, ${'L' + randomUUID().slice(0, 6)}, 'Branch', 'Retail Pharmacy') returning id`
   const [loc] = await owner`insert into stock_locations (organization_id, premises_id, name, kind) values (${o!.id}, ${p!.id}, 'Store', 'Store') returning id`
   const [u] = await owner`insert into users (organization_id, full_name) values (${o!.id}, 'Storekeeper') returning id`
-  const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${o!.id}, 'Demo cetirizine 10 mg', 'tablet') returning id`
+  const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit, demo) values (${o!.id}, 'Demo cetirizine 10 mg', 'tablet', true) returning id`
   const [b] = await owner`insert into stock_batches (organization_id, product_id, batch_number, expiry) values (${o!.id}, ${prod!.id}, ${'C-' + randomUUID().slice(0, 6)}, '2028-06-30') returning id`
   const lines = JSON.stringify([{ movement_type: 'purchase_receipt', location_id: loc!.id, batch_id: b!.id, quantity: 10 }])
   await withTenant(owner, o!.id, (t) => t`select * from post_stock(${randomUUID()}, 'purchase_receipt', 'GRN-1', ${u!.id}, null, null, false, ${lines}::jsonb)`)

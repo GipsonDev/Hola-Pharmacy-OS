@@ -57,7 +57,7 @@ beforeAll(async () => {
         ids[`${loc}_${k}_${org}`] = l!.id
       }
     }
-    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit) values (${o!.id}, 'Demo ibuprofen 200 mg', 'tablet') returning id`
+    const [prod] = await owner`insert into master_products (organization_id, generic_name, base_unit, demo) values (${o!.id}, 'Demo ibuprofen 200 mg', 'tablet', true) returning id`
     ids[`product_${org}`] = prod!.id
   }
   const people: Array<[string, 'a' | 'b', AppRole, string | null]> = [

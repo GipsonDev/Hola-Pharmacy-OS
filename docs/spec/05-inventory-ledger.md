@@ -109,4 +109,8 @@
   Receipts (Phase 3) and sales (Phase 4) are not posted here. A repeat of a posting is answered only to someone who may post it.
 - **Audit:** `inventory.batch_created`, `inventory.batch_status_changed` (with the reference and where it was held, with quantities), `inventory.posted`, `inventory.reversed`.
 - **AC-15 (recall), partly:** a batch is blocked across premises and located (holdings with quantities, kept in the audit at the change), and a notice reference is recorded. The resolution workflow (returns, disposal, reconciling quantities) is Phase 3.
-- **Known limit:** an actor's Active status is read without locking the user row, so a change racing a suspension can commit (security review L3).
+- **Batch detail** shows holdings at the premises the caller may see; the Owner sees every premises and warehouse.
+- **Known limits:**
+  - an actor's Active status is read without locking the user row, so a change racing a suspension can commit (security review L3);
+  - who may block or recall a whole batch (Owner, PIC at a holding premises) is checked by the API against holdings read just before; unblocking is re-checked under the lock by the database, and an error is always towards blocking (compliance re-check N3);
+  - opening stock is refused at a premises with a recorded offline sale, but an offline sale made before an opening stock and synced after it cannot be known; and the premises of a recorded sale event is as the counter claimed it (compliance re-check N5).

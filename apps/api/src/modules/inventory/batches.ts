@@ -1,5 +1,5 @@
 import { UUID_PATTERN, type BatchStatus } from '@hola/domain'
-import { batchMoveAllowed, batchNumberProblem, canChangeBatchStatus, canCreateBatch, canReadBatch, isCalendarDay, type BatchHolding, type SaleLineFacts } from '@hola/rules'
+import { batchMoveAllowed, batchNumberProblem, canChangeBatchStatus, canCreateBatch, canReadBatch, canViewPremises, isCalendarDay, type BatchHolding, type SaleLineFacts } from '@hola/rules'
 import { withTenant, type TransactionSql } from '@hola/db'
 import type { Caller } from '../identity/caller.ts'
 import { actorOf, appendAudit } from '../audit/service.ts'
@@ -210,7 +210,8 @@ export async function batchDetail(deps: InventoryDeps, c: Caller, batchId: strin
       from stock_batch_status_changes where batch_id = ${batch.id} order by changed_at, id`
     return {
       ...batch,
-      holdings: await holdingsOf(t, batch.id),
+      // Stock at the premises the caller may see; the Owner sees every premises and warehouse (compliance N2).
+      holdings: (await holdingsOf(t, batch.id)).filter((h) => (h.premisesId ? canViewPremises(c.access, h.premisesId) : c.roles.includes('Owner'))),
       history: history.map((h) => ({
         fromStatus: (h.from_status as BatchStatus | null) ?? null,
         toStatus: h.to_status as BatchStatus,
