@@ -119,6 +119,11 @@ describe('AC-14: a blind count, enforced in the API', () => {
     const here = inventory.rows.filter((r) => r.location.id === location)
     expect(here.length).toBeGreaterThan(0)
     expect(here.every((r) => r.hiddenForCount && r.onHand === null)).toBe(true)
+    // The batch page's holdings too: the location is listed, locked, with no quantity (Step 2.5 PR C1).
+    const detail = (await call('GET', `${I}/batches/${batches[0]!}`, { jar: jars.io! })).json() as { holdings: Array<{ locationId: string; onHand: number | null; hiddenForCount: boolean }> }
+    expect(detail.holdings.filter((h) => h.locationId === location)).toEqual([expect.objectContaining({ onHand: null, hiddenForCount: true })])
+    const gmDetail = (await call('GET', `${I}/batches/${batches[0]!}`, { jar: jars.gm! })).json() as { holdings: Array<{ locationId: string; onHand: number | null; hiddenForCount: boolean }> }
+    expect(gmDetail.holdings.filter((h) => h.locationId === location)).toEqual([expect.objectContaining({ onHand: null, hiddenForCount: true })])
     // Another counter at that premises is hidden too, before entering a figure (security M3); so is an approver
     // who could still count there while the sheet is open (re-review M-D) ...
     const io2View = (await call('GET', `${I}/premises/${ids.one!}`, { jar: jars.io2! })).json() as { rows: Array<{ location: { id: string }; hiddenForCount: boolean }> }

@@ -40,3 +40,20 @@ export function fefoOrder<T extends BatchBalance & { id: string }>(batches: Read
     .filter((b) => isSellable(b, at))
     .sort((a, b) => (parseDay(a.expiry) ?? 0) - (parseDay(b.expiry) ?? 0) || a.id.localeCompare(b.id))
 }
+
+/**
+ * How many days ahead a coming expiry is flagged (decided 15 Dec 2026): a batch is near expiry within this many
+ * days, the same horizon as the licence and credential renewal reminders (expiryReminders).
+ */
+export const EXPIRY_WARNING_DAYS = 90
+
+/**
+ * A batch's expiry against today's business day (both YYYY-MM-DD): expired on or before today (an unreadable
+ * expiry counts as expired, as in stockBuckets), near within EXPIRY_WARNING_DAYS, otherwise ok.
+ */
+export function expiryState(expiry: string, today: string): 'expired' | 'near' | 'ok' {
+  const e = parseDay(expiry)
+  const t = parseDay(today)
+  if (e === null || t === null || e <= t) return 'expired'
+  return (e - t) / 86_400_000 <= EXPIRY_WARNING_DAYS ? 'near' : 'ok'
+}

@@ -1,6 +1,7 @@
 import type { Premises, ProfessionalCredential } from '@hola/domain'
 import { credentialIsValid, isCredentialVerifier } from './credentials.ts'
 import type { StaffAccess } from './identity.ts'
+import { EXPIRY_WARNING_DAYS } from './stock.ts'
 
 /**
  * Premises activation and the Compliance Register (spec §4.3, AC-03; Phase 1 Step 1.6, decided 6 Dec 2026).
@@ -79,7 +80,7 @@ export function expiryReminders(
   premises: Pick<Premises, 'id' | 'licenceStatus' | 'licenceExpiry'>,
   credentials: ReadonlyArray<ProfessionalCredential & { id: string }>,
   today: string,
-  horizonDays = 90,
+  horizonDays = EXPIRY_WARNING_DAYS,
 ): ExpiryReminder[] {
   const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
   const out: ExpiryReminder[] = []
