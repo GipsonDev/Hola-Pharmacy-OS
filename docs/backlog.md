@@ -207,6 +207,7 @@ Legend: **[Make]** = carried over from the Figma Make fix prompts (prototype sto
 - [ ] Shifts: opening float, close and count, variance review
 - [ ] Step 4.1 (owner's review of PR #37, 14 Dec 2026): `post_stock` still accepts an online `sale`, and `reverse_stock_posting` reverses a sale; only the TypeScript refuses both. Make the database require a recorded sale for any sale posting, and refuse reversing one (a void or a return corrects a sale). Covers the Step 2.4 PR A second review N2
 - [ ] Phase 4 (owner's review of PR #37, 14 Dec 2026): the stock check in `post_stock` counts `on_hand` only; include `reserved` once reservations exist
+- [ ] Phase 4 (security re-check of Step 2.5 PR A, N10): an online sale must have `post_stock` re-check each batch's status and expiry once the batches are locked (only a release does today); a replayed offline sale stays exempt. Also flag a replayed sale whose time is before an opening stock posted at the same premises (N6)
 
 ## Phase 5 — Offline POS & sync (1 Mar – 31 Mar 2027) · Gate G3
 

@@ -83,6 +83,14 @@ describe('canChangeBatchStatus (decided 14 Dec 2026)', () => {
     }
   })
 
+  it('a batch held only at a warehouse, or nowhere, is blocked or recalled by the Owner only (decided 14 Dec 2026)', () => {
+    for (const h of [held([], true), held([])]) {
+      expect(canChangeBatchStatus(at('Owner', null), [], 'Available', 'Recalled', h, today)).toBe(true)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], 'Available', 'Recalled', h, today)).toBe(false)
+      expect(canChangeBatchStatus(at('Superintendent / PIC', 'p1'), [], 'Available', 'Quarantined', h, today)).toBe(false)
+    }
+  })
+
   it('a batch with stock at a warehouse is never unblocked (no pharmacist in charge there yet)', () => {
     const both12 = both(at('Superintendent / PIC', 'p1'), 'Superintendent / PIC', 'p2')
     expect(canChangeBatchStatus(both12, [cred('p1'), cred('p2')], 'Quarantined', 'Available', held(['p1'], true), today)).toBe(false)

@@ -113,8 +113,8 @@ const post = (who: string, document: object, key = randomUUID()) =>
   call('POST', `${I}/postings`, { jar: jars[who]!, body: { idempotencyKey: key, documentId: 'DOC-' + key.slice(0, 6), document } })
 const opening = (who: string, batchId: string, quantity: number, location = 'store_one_a') =>
   post(who, { kind: 'opening_stock', lines: [{ batchId, locationId: ids[location]!, quantity }] })
-const status = (who: string, batchId: string, from: string, to: string, reason = 'Checked on the shelf', reference?: string) =>
-  call('POST', `${I}/batches/${batchId}/status`, { jar: jars[who]!, body: { from, to, reason, ...(reference ? { reference } : {}) } })
+const status = (who: string, batchId: string, from: string, to: string, reason = 'Checked on the shelf', reference?: string, key = randomUUID()) =>
+  call('POST', `${I}/batches/${batchId}/status`, { jar: jars[who]!, body: { idempotencyKey: key, from, to, reason, ...(reference ? { reference } : {}) } })
 const inventory = (who: string, premises: string) => call('GET', `${I}/premises/${ids[premises]!}`, { jar: jars[who]! })
 
 describe('batches (spec §7.2)', () => {
@@ -197,9 +197,12 @@ describe('batch status (decided 14 Dec 2026, provisional): organization-wide, un
     // An Inventory Officer or General Manager moves stock to quarantine at their premises instead (reviews of PR A).
     expect((await status('inv_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(403)
     expect((await status('gm_one', b.id, 'Available', 'Damaged', 'Crushed carton')).statusCode).toBe(403)
-    expect((await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(200)
-    // A retry of the same change returns the batch as it is; a stale form is refused.
-    expect((await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen')).statusCode).toBe(200)
+    const key = randomUUID()
+    expect((await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen', undefined, key)).statusCode).toBe(200)
+    // AC-18: a retry with the same key returns the batch as it is, with one audit record; a stale form is refused.
+    expect((await status('pic_one', b.id, 'Available', 'Quarantined', 'Damaged packaging seen', undefined, key)).statusCode).toBe(200)
+    const audited = await withTenant(api, ids.org_a!, (t) => t`select 1 from audit_events where action = 'inventory.batch_status_changed' and entity_id = ${b.id}`)
+    expect(audited).toHaveLength(1)
     expect(code(await status('owner_a', b.id, 'Available', 'Recalled', 'Recall notice'))).toBe('batch_changed')
     expect((await status('owner_a', b.id, 'Quarantined', 'Recalled', 'Manufacturer recall', 'TMDA-RC-2026-001')).statusCode).toBe(200)
     expect(code(await status('owner_a', b.id, 'Recalled', 'Available', 'Back on the shelf'))).toBe('batch_move_not_allowed')

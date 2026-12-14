@@ -23,7 +23,9 @@ const uuid = z.string().uuid()
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => isCalendarDay(s))
 const status = z.enum(['Available', 'Quarantined', 'Suspended', 'Recalled', 'Damaged'])
 const newBatch = z.object({ productId: uuid, batchNumber: z.string().max(60), expiry: day }).strict()
-const statusChange = z.object({ from: status, to: status, reason: z.string().max(400), reference: z.string().max(100).nullable().optional() }).strict()
+const statusChange = z
+  .object({ idempotencyKey: z.string().min(1).max(200), from: status, to: status, reason: z.string().max(400), reference: z.string().max(100).nullable().optional() })
+  .strict()
 // The document itself is checked strictly by the posting service; here only its envelope and kind.
 const POSTABLE_HERE = new Set(['opening_stock', 'adjustment', 'quarantine', 'release'])
 const posting = z.object({ idempotencyKey: z.string().min(1).max(200), documentId: z.string().min(1).max(200), document: z.object({ kind: z.string() }).passthrough() }).strict()

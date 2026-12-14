@@ -28,6 +28,9 @@ alter table stock_batches
   add column status_reason text,
   -- A recall or regulator notice number, when the change has one (AC-15).
   add column status_reference text check (status_reference is null or length(btrim(status_reference)) between 1 and 100),
+  -- The request that made the latest change (change_batch_status), copied into the history (idempotency).
+  add column status_idempotency_key text,
+  add column status_request_hash text,
   add column status_changed_at timestamptz;
 
 -- The app creates a batch (its identity only); it changes a status only through change_batch_status() below.
@@ -47,9 +50,13 @@ create table stock_batch_status_changes (
   reference text,
   -- An unblock: the actor's credentials that made it lawful, at the premises holding the batch (compliance M4).
   credential_ids uuid[],
+  -- The request that made the change: a repeat with the same key is answered, never applied twice (security re-check N1).
+  idempotency_key text,
+  request_hash text,
   changed_at timestamptz not null
 );
 create index on stock_batch_status_changes (organization_id, batch_id, changed_at);
+create unique index stock_batch_status_changes_request on stock_batch_status_changes (organization_id, idempotency_key) where idempotency_key is not null;
 alter table stock_batch_status_changes enable row level security;
 alter table stock_batch_status_changes force row level security;
 create policy tenant_isolation on stock_batch_status_changes
@@ -91,13 +98,16 @@ begin
     new.status_changed_by := null;
     new.status_reason := null;
     new.status_reference := null;
+    new.status_idempotency_key := null;
+    new.status_request_hash := null;
     new.status_changed_at := null;
     return new;
   end if;
 
   if new.status is not distinct from old.status then
     if new.status_changed_by is distinct from old.status_changed_by or new.status_reason is distinct from old.status_reason
-       or new.status_reference is distinct from old.status_reference then
+       or new.status_reference is distinct from old.status_reference or new.status_idempotency_key is distinct from old.status_idempotency_key
+       or new.status_request_hash is distinct from old.status_request_hash then
       raise exception 'Who and why are recorded with a status change only' using errcode = 'check_violation';
     end if;
     return new;
@@ -169,8 +179,9 @@ begin
     values (new.organization_id, new.id, null, new.status, new.created_by, new.created_at);
   elsif new.status is distinct from old.status then
     insert into public.stock_batch_status_changes (organization_id, batch_id, from_status, to_status, changed_by, reason, reference,
-      credential_ids, changed_at)
+      idempotency_key, request_hash, credential_ids, changed_at)
     values (new.organization_id, new.id, old.status, new.status, new.status_changed_by, new.status_reason, new.status_reference,
+      new.status_idempotency_key, new.status_request_hash,
       -- An unblock records the actor's valid Pharmacist credentials at the premises holding the batch (or at all
       -- their premises when none holds it): the professional authority behind it, as it was then.
       case when new.status = 'Available' then array(
@@ -189,11 +200,13 @@ create trigger stock_batches_history after insert or update on stock_batches
   for each row execute function stock_batch_status_history();
 
 -- The only way the app changes a batch's status: names the actor (never a stale one), the status the user saw
--- (p_from) and a reason; a recall or notice reference is optional. A repeat of the same change by the same person
--- is answered as a repeat (non-negotiable 9). Who may block is decided by the API (canChangeBatchStatus); the
--- moves and unblocking are checked by stock_batch_checks.
-create function change_batch_status(p_batch uuid, p_from text, p_to text, p_actor uuid, p_reason text, p_reference text)
-returns table (replayed boolean)
+-- (p_from), a reason and, for a recall or notice, its reference. Each request carries an idempotency key: a repeat
+-- with the same key and content returns the original change, even if the batch changed again since; the same key
+-- with other content is refused (non-negotiable 9; security re-check N1). Returns the status it changed from, read
+-- under the lock (re-check N3). Who may block is decided by the API (canChangeBatchStatus); the moves and
+-- unblocking are checked by stock_batch_checks.
+create function change_batch_status(p_idempotency_key text, p_batch uuid, p_from text, p_to text, p_actor uuid, p_reason text, p_reference text)
+returns table (replayed boolean, from_status text, previous_reason text, previous_reference text)
 language plpgsql
 security definer
 set search_path = pg_catalog, public
@@ -201,31 +214,46 @@ as $$
 #variable_conflict use_column
 declare
   org uuid := public.app_current_org();
-  current text;
-  last public.stock_batch_status_changes;
+  current public.stock_batches;
+  done public.stock_batch_status_changes;
+  hash text;
 begin
   if org is null then
     raise exception 'No organization in this session' using errcode = 'HLT01';
   end if;
-  select b.status into current from public.stock_batches b where b.id = p_batch and b.organization_id = org for update;
-  if current is null then
+  if p_idempotency_key is null or length(p_idempotency_key) not between 1 and 200 then
+    raise exception 'A status change needs an idempotency key of 1 to 200 characters' using errcode = 'HLV01';
+  end if;
+  hash := encode(sha256(convert_to(jsonb_build_object(
+    'batch', p_batch, 'from', p_from, 'to', p_to, 'actor', p_actor, 'reason', p_reason, 'reference', p_reference)::text, 'UTF8')), 'hex');
+  -- The lock first (FOR NO KEY UPDATE: postings referencing the batch are not blocked by it), then the key, so two
+  -- requests with one key are answered one after the other.
+  select * into current from public.stock_batches b where b.id = p_batch and b.organization_id = org for no key update;
+  if current.id is null then
     raise exception 'No such batch in this organization' using errcode = 'HLT01';
   end if;
-  if current is distinct from p_from then
-    select * into last from public.stock_batch_status_changes h where h.batch_id = p_batch order by h.changed_at desc, h.id desc limit 1;
-    if current = p_to and last.from_status is not distinct from p_from and last.changed_by = p_actor
-       and last.reason is not distinct from p_reason and last.reference is not distinct from p_reference then
-      return query select true;
-      return;
+  select * into done from public.stock_batch_status_changes h where h.organization_id = org and h.idempotency_key = p_idempotency_key;
+  if done.id is not null then
+    if done.request_hash is distinct from hash then
+      raise exception 'This idempotency key was already used for a different change' using errcode = 'HLK01';
     end if;
-    raise exception 'The batch is % now, not %', current, p_from using errcode = 'HLB01';
+    return query select true, done.from_status, null::text, null::text;
+    return;
   end if;
-  update public.stock_batches set status = p_to, status_changed_by = p_actor, status_reason = p_reason, status_reference = p_reference
+  if current.status is distinct from p_from then
+    raise exception 'The batch is % now, not %', current.status, p_from using errcode = 'HLB01';
+  end if;
+  update public.stock_batches set status = p_to, status_changed_by = p_actor, status_reason = p_reason, status_reference = p_reference,
+    status_idempotency_key = p_idempotency_key, status_request_hash = hash
   where id = p_batch;
-  return query select false;
+  return query select false, current.status, current.status_reason, current.status_reference;
 end $$;
-revoke all on function change_batch_status(uuid, text, text, uuid, text, text) from public;
-grant execute on function change_batch_status(uuid, text, text, uuid, text, text) to hola_app;
+revoke all on function change_batch_status(text, uuid, text, text, uuid, text, text) from public;
+grant execute on function change_batch_status(text, uuid, text, text, uuid, text, text) to hola_app;
+
+-- The first-sale checks for opening stock look up sales by location and recorded sale events by premises.
+create index inventory_movements_sales_by_location on inventory_movements (location_id, movement_type);
+create index offline_sync_events_by_premises on offline_sync_events (organization_id, premises_id, event_type);
 
 -- post_stock (migration 0023), with the opening stock rule added after the balances are locked.
 create or replace function post_stock(
@@ -345,6 +373,17 @@ begin
     where s.id in (select (x.value->>'location_id')::uuid from jsonb_array_elements(lines) x)) <> 1 then
     raise exception 'A % stays within one premises or warehouse; use a transfer between sites', p_document_type using errcode = 'HLV01';
   end if;
+  -- ... and in its direction: a quarantine takes stock from a sellable location into a quarantine location; a
+  -- release takes it out of a quarantine location into a sellable one (compliance and security re-checks, N1/N2).
+  if p_document_type in ('quarantine', 'release') and exists (
+    select 1 from jsonb_array_elements(lines) x join public.stock_locations s on s.id = (x.value->>'location_id')::uuid
+    where ((x.value->>'quantity')::bigint < 0) = (p_document_type = 'quarantine')
+            and (s.kind = 'Quarantine' or not s.sellable)
+       or ((x.value->>'quantity')::bigint > 0) = (p_document_type = 'quarantine')
+            and s.kind <> 'Quarantine') then
+    raise exception 'A quarantine moves stock from sellable stock into a quarantine location; a release, the other way'
+      using errcode = 'HLV01';
+  end if;
 
   hash := encode(sha256(convert_to(jsonb_build_object(
     'document_type', p_document_type, 'document_id', p_document_id, 'actor', p_actor, 'reason', p_reason,
@@ -395,6 +434,22 @@ begin
       raise exception 'Only the pharmacist in charge, with a valid Pharmacist credential there, releases stock from quarantine'
         using errcode = 'HLA01';
     end if;
+  end if;
+
+  -- An opening stock at a premises that has already sold is refused before it takes the premises' lock, so it
+  -- never makes that premises' sales wait (security re-check N4); the same check runs again under the lock below.
+  if p_document_type = 'opening_stock' and (exists (
+      select 1 from jsonb_array_elements(lines) x
+      join public.stock_locations l on l.id = (x.value->>'location_id')::uuid
+      join public.stock_locations s on s.premises_id = l.premises_id
+      join public.inventory_movements m on m.location_id = s.id
+      where l.premises_id is not null and m.movement_type = 'sale')
+    or exists (
+      select 1 from jsonb_array_elements(lines) x
+      join public.stock_locations l on l.id = (x.value->>'location_id')::uuid
+      join public.offline_sync_events e on e.organization_id = org and e.premises_id = l.premises_id
+      where e.event_type = 'sale.committed' and e.status <> 'rejected')) then
+    raise exception 'Opening stock is not posted at a premises after its first sale' using errcode = 'HLO01';
   end if;
 
   -- Claim the key before writing anything. A concurrent claim of the same key waits here until the other commits

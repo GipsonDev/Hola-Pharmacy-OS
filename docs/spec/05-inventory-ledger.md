@@ -83,16 +83,17 @@
   - Suspended → Available or Recalled;
   - Recalled and Damaged are final (the recall workflow, Phase 3, handles what follows).
 - **Who may change it** (`canChangeBatchStatus`; narrowed after the reviews):
-  - **Block (quarantine, suspend, damage) or recall the whole batch:** the Owner, or the Superintendent / PIC at a premises holding it. Anyone else with a doubt about stock at their premises moves it to a quarantine location.
+  - **Block (quarantine, suspend, damage) or recall the whole batch:** the Owner, or the Superintendent / PIC at a premises holding it. A batch held only at a warehouse, or nowhere, is blocked or recalled by the Owner only. Anyone else with a doubt about stock at their premises moves it to a quarantine location.
   - **Release or un-suspend:** the pharmacist in charge (Superintendent / PIC role there AND their own valid, verified Pharmacist credential recorded there) at **every** premises holding stock of it, or at some premises if none holds it. The database checks this too.
   - **Warehouses:** a batch with stock at a warehouse is not unblocked until warehouses have a responsible pharmacist.
 - **How a status changes:**
   - Only through the database function `change_batch_status`, which always names the actor (never a stale one), the status the user saw (a stale form is refused, `batch_changed`), a reason (3–200 characters) and, for a recall or regulator notice, its reference.
-  - A repeat of the same change by the same person returns the batch as it is.
+  - Each change carries an idempotency key: a repeat with the same key returns the batch as it is and changes nothing, even if the batch changed again in between; the same key for another change is refused.
   - Every change is kept in `stock_batch_status_changes` with its time; an unblock also records the actor's valid Pharmacist credentials at the premises holding the batch then.
   - Batches that existed before 0025 start their history with a row marked as such.
 - **Stock leaves a quarantine location only by a release**, by the pharmacist in charge at that premises with their own credential there (`canReleaseStock`), checked in the API and in `post_stock`, and only for an Available, unexpired batch.
   - Reversing a quarantine posting counts as a release, with the same checks.
+  - The database enforces the direction: a quarantine moves stock from a sellable location into a quarantine location, a release the other way.
   - No adjustment is accepted in a quarantine location.
   - Nothing is released at a warehouse yet.
 - **Opening stock** (owner's review of PR #37): once per batch and location, unless that posting was reversed, and never at a premises after its first sale, a recorded offline sale included. Opening stock takes the premises' lock alone and sales share it, so the two never pass each other (error `opening_stock_not_allowed`).
@@ -113,4 +114,4 @@
 - **Known limits:**
   - an actor's Active status is read without locking the user row, so a change racing a suspension can commit (security review L3);
   - who may block or recall a whole batch (Owner, PIC at a holding premises) is checked by the API against holdings read just before; unblocking is re-checked under the lock by the database, and an error is always towards blocking (compliance re-check N3);
-  - opening stock is refused at a premises with a recorded offline sale, but an offline sale made before an opening stock and synced after it cannot be known; and the premises of a recorded sale event is as the counter claimed it (compliance re-check N5).
+  - opening stock is refused at a premises with a recorded offline sale, but an offline sale made before an opening stock and synced after it, or still unsynced, cannot be known; and the premises of a recorded sale event is as the counter claimed it (compliance re-check N5, security re-check N6).

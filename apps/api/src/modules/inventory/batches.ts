@@ -147,47 +147,51 @@ export async function createBatch(
  * Moves a batch from `from` (the status the user saw) to `to`, with a reason and, for a recall or regulator notice,
  * its reference. Blocking or recalling the whole batch: the Owner or the pharmacist at a premises holding it;
  * unblocking: the pharmacist in charge at every premises holding it, never while a warehouse holds some
- * (canChangeBatchStatus; the database checks the moves and the unblocking too). A repeat of the same change by the
- * same person returns the batch as it is (non-negotiable 9).
+ * (canChangeBatchStatus; the database checks the moves and the unblocking too). A repeat with the same idempotency
+ * key returns the batch as it is and changes nothing (non-negotiable 9).
  */
 export async function changeBatchStatus(
   deps: InventoryDeps,
   c: Caller,
   batchId: string,
-  input: { from: BatchStatus; to: BatchStatus; reason: string; reference?: string | null | undefined },
+  input: { idempotencyKey: string; from: BatchStatus; to: BatchStatus; reason: string; reference?: string | null | undefined },
 ): Promise<BatchView> {
+  if (typeof input.idempotencyKey !== 'string' || input.idempotencyKey.length < 1 || input.idempotencyKey.length > 200) throw new InventoryError(400, 'invalid_body')
   const reason = input.reason.trim()
   if (reason.length < 3 || reason.length > 200) throw new InventoryError(400, 'reason_required')
   const reference = input.reference?.trim() || null
   if (reference !== null && reference.length > 100) throw new InventoryError(400, 'invalid_body')
   return withTenant(deps.sql, c.organizationId, async (t) => {
-    const before = await loadBatch(t, batchId)
+    const seen = await loadBatch(t, batchId)
     if (!batchMoveAllowed(input.from, input.to)) throw new InventoryError(409, 'batch_move_not_allowed')
-    const holdings = await holdingsOf(t, before.id)
+    const holdings = await holdingsOf(t, seen.id)
     const holding = holdingOf(holdings)
     if (!canChangeBatchStatus(c.access, await credentialFactsOf(t, c.userId), input.from, input.to, holding, await today(t))) {
       throw new InventoryError(403, 'not_permitted')
     }
-    let replayed = false
+    let r
     try {
-      const [r] = await t`select replayed from change_batch_status(${before.id}, ${input.from}, ${input.to}, ${c.userId}, ${reason}, ${reference})`
-      replayed = r!.replayed === true
+      ;[r] = await t`select replayed, from_status, previous_reason, previous_reference
+        from change_batch_status(${input.idempotencyKey}, ${seen.id}, ${input.from}, ${input.to}, ${c.userId}, ${reason}, ${reference})`
     } catch (e) {
       const code = (e as { code?: string }).code
       if (code === 'HLB01') throw new InventoryError(409, 'batch_changed')
+      if (code === 'HLK01') throw new InventoryError(409, 'idempotency_key_reused')
       if (code === 'HLA01' || code === 'HLT01') throw new InventoryError(403, 'not_permitted')
       if (code === '23514') throw new InventoryError(409, 'batch_move_not_allowed')
       throw e
     }
-    const after = await loadBatch(t, before.id)
-    if (!replayed) {
+    const after = await loadBatch(t, seen.id)
+    if (r!.replayed !== true) {
+      // The state it changed from, as read under the database's lock (security re-check N3).
+      const before = { ...seen, status: r!.from_status as BatchStatus, statusReason: (r!.previous_reason as string | null) ?? null }
       await appendAudit(t, c.organizationId, {
         ...actorOf(c),
         premisesId: holding.premises[0] ?? null,
         action: 'inventory.batch_status_changed',
         entityType: 'stock_batch',
         entityId: after.id,
-        before,
+        before: { ...before, reference: (r!.previous_reference as string | null) ?? null },
         // Where it was held when it changed, with quantities (AC-15: located).
         after: { ...after, reference, holdings },
         reason,

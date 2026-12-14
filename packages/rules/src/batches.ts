@@ -30,8 +30,9 @@ export function batchMoveAllowed(from: BatchStatus, to: BatchStatus): boolean {
 const CREATORS: ReadonlyArray<AppRole> = ['Owner', 'General Manager', 'Superintendent / PIC', 'Inventory Officer']
 /** May block or recall a whole batch, organization-wide. */
 const BLOCKERS: ReadonlyArray<AppRole> = ['Owner', 'Superintendent / PIC']
+/** A role from `roles` held at one of `premisesIds`, or the Owner. With no premises (held only at a warehouse, or nowhere), the Owner only (decided 14 Dec 2026). */
 const holdsAt = (s: StaffAccess, roles: ReadonlyArray<AppRole>, premisesIds: ReadonlyArray<string>) =>
-  s.assignments.some((a) => roles.includes(a.role) && (a.role === 'Owner' ? a.premisesId === null : a.premisesId !== null && (premisesIds.length === 0 || premisesIds.includes(a.premisesId))))
+  s.assignments.some((a) => roles.includes(a.role) && (a.role === 'Owner' ? a.premisesId === null : a.premisesId !== null && premisesIds.includes(a.premisesId)))
 
 /** Where a batch is held now: premises with stock of it, and whether a warehouse holds some. */
 export type BatchHolding = { premises: ReadonlyArray<string>; warehouse: boolean }
